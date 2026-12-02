@@ -1111,6 +1111,30 @@
                 </div>
               </div>
 
+              <!-- Seletor de Aplicativo WhatsApp (Business / Normal / Web / Perguntar) -->
+              <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div class="flex items-center gap-2">
+                  <span class="text-[11px] font-extrabold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                    <i class="ph ph-whatsapp-logo text-emerald-400 text-base"></i> Enviar pelo:
+                  </span>
+                  <span id="pc-wa-mode-hint" class="text-[11px] text-emerald-400 font-semibold">Perguntar ao clicar</span>
+                </div>
+                <div class="grid grid-cols-4 gap-1.5 text-[11px]">
+                  <button type="button" onclick="App.setWhatsAppMode('ask')" id="pc-wa-mode-ask" class="px-2.5 py-1.5 rounded-lg font-bold bg-indigo-600 text-white border border-indigo-500/60 transition flex items-center justify-center gap-1">
+                    <i class="ph ph-question text-xs"></i> Perguntar
+                  </button>
+                  <button type="button" onclick="App.setWhatsAppMode('business')" id="pc-wa-mode-business" class="px-2.5 py-1.5 rounded-lg font-bold bg-slate-800/90 text-slate-300 border border-slate-700/80 hover:text-white transition flex items-center justify-center gap-1">
+                    <i class="ph ph-briefcase text-xs"></i> Business
+                  </button>
+                  <button type="button" onclick="App.setWhatsAppMode('normal')" id="pc-wa-mode-normal" class="px-2.5 py-1.5 rounded-lg font-bold bg-slate-800/90 text-slate-300 border border-slate-700/80 hover:text-white transition flex items-center justify-center gap-1">
+                    <i class="ph ph-whatsapp-logo text-xs"></i> Normal
+                  </button>
+                  <button type="button" onclick="App.setWhatsAppMode('web')" id="pc-wa-mode-web" class="px-2.5 py-1.5 rounded-lg font-bold bg-slate-800/90 text-slate-300 border border-slate-700/80 hover:text-white transition flex items-center justify-center gap-1">
+                    <i class="ph ph-globe text-xs"></i> Web
+                  </button>
+                </div>
+              </div>
+
               <!-- Lista de Pedidos Deste Funil -->
               <div id="quiz-recovery-orders-container" class="space-y-2.5 pt-1">
                 <!-- Injetado dinamicamente via App.renderQuizRecoveryOrders() -->
@@ -2914,8 +2938,72 @@ function doPost(e) {
     </div>
   </div>
 
+  <!-- MODAL: ESCOLHER WHATSAPP (BUSINESS OU NORMAL) -->
+  <div id="modal-whatsapp-chooser" class="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 hidden" onclick="if(event.target === this) App.closeWhatsAppChooser()">
+    <div class="bg-slate-900 border border-slate-700/80 w-full max-w-sm rounded-t-3xl sm:rounded-2xl p-5 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center text-lg shrink-0">
+            <i class="ph ph-whatsapp-logo"></i>
+          </div>
+          <div>
+            <h3 class="text-sm font-extrabold text-white">Enviar por qual WhatsApp?</h3>
+            <p id="pc-wa-chooser-client-info" class="text-[11px] text-slate-400 truncate max-w-[220px]">Escolha o aplicativo para abrir</p>
+          </div>
+        </div>
+        <button type="button" onclick="App.closeWhatsAppChooser()" class="w-8 h-8 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center transition">
+          <i class="ph ph-x text-sm"></i>
+        </button>
+      </div>
+
+      <div class="space-y-2.5">
+        <button type="button" onclick="App.confirmWhatsAppChoice('business')" class="w-full p-3 rounded-2xl bg-teal-600/15 hover:bg-teal-600/25 border border-teal-500/40 text-left flex items-center justify-between gap-3 active:scale-[0.99] transition">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-teal-500/20 text-teal-300 flex items-center justify-center text-xl shrink-0">
+              <i class="ph ph-briefcase"></i>
+            </div>
+            <div>
+              <div class="text-xs font-black text-white">WhatsApp Business</div>
+              <div id="pc-wa-chooser-sub-business" class="text-[10px] text-teal-300/90">Abrir no WhatsApp Web (navegador)</div>
+            </div>
+          </div>
+          <i class="ph ph-caret-right text-teal-400"></i>
+        </button>
+
+        <button type="button" onclick="App.confirmWhatsAppChoice('normal')" class="w-full p-3 rounded-2xl bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/40 text-left flex items-center justify-between gap-3 active:scale-[0.99] transition">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-300 flex items-center justify-center text-xl shrink-0">
+              <i class="ph ph-whatsapp-logo"></i>
+            </div>
+            <div>
+              <div class="text-xs font-black text-white">WhatsApp Normal</div>
+              <div id="pc-wa-chooser-sub-normal" class="text-[10px] text-emerald-300/90">Abrir no app WhatsApp Desktop</div>
+            </div>
+          </div>
+          <i class="ph ph-caret-right text-emerald-400"></i>
+        </button>
+
+        <div class="grid grid-cols-2 gap-2 pt-0.5">
+          <button type="button" onclick="App.confirmWhatsAppChoice('web')" class="p-2.5 rounded-xl bg-slate-800/90 hover:bg-slate-800 border border-slate-700 text-center flex flex-col items-center gap-1 transition">
+            <i class="ph ph-globe text-base text-indigo-400"></i>
+            <span class="text-[11px] font-bold text-white">WhatsApp Web</span>
+          </button>
+          <button type="button" onclick="App.confirmWhatsAppChoice('default')" class="p-2.5 rounded-xl bg-slate-800/90 hover:bg-slate-800 border border-slate-700 text-center flex flex-col items-center gap-1 transition">
+            <i class="ph ph-arrow-square-out text-base text-slate-300"></i>
+            <span class="text-[11px] font-bold text-white">Padrão (wa.me)</span>
+          </button>
+        </div>
+      </div>
+
+      <label class="flex items-center gap-2 pt-2 border-t border-slate-800 cursor-pointer select-none">
+        <input type="checkbox" id="pc-wa-chooser-remember" class="rounded bg-slate-950 border-slate-700 text-emerald-500 focus:ring-0">
+        <span class="text-[11px] text-slate-400">Lembrar minha escolha (não perguntar toda vez)</span>
+      </label>
+    </div>
+  </div>
+
   <!-- Scripts do Construtor (Com cache-buster para atualização imediata na hospedagem) -->
-  <script src="template-engine.js?v=4.3.0"></script>
-  <script src="app.js?v=4.3.0"></script>
+  <script src="template-engine.js?v=4.4.0"></script>
+  <script src="app.js?v=4.4.0"></script>
 </body>
 </html>

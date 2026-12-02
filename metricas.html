@@ -277,6 +277,30 @@
             <div id="recov-stat-recovered-count" class="text-[10px] text-slate-500">0 vendas pagas</div>
           </div>
         </div>
+
+        <!-- Seletor de Aplicativo WhatsApp (Business / Normal / Web / Perguntar) -->
+        <div class="bg-slate-900/90 border border-slate-800/90 rounded-xl p-2.5 flex flex-col gap-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[10px] font-extrabold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+              <i class="ph ph-whatsapp-logo text-emerald-400 text-sm"></i> Enviar pelo:
+            </span>
+            <span id="pwa-wa-mode-hint" class="text-[10px] text-emerald-400 font-semibold">Perguntar ao clicar</span>
+          </div>
+          <div class="grid grid-cols-4 gap-1.5 text-[10px]">
+            <button type="button" onclick="app.setWhatsAppMode('ask')" id="pwa-wa-mode-ask" class="px-2 py-1.5 rounded-lg font-bold bg-indigo-600 text-white border border-indigo-500/60 transition flex items-center justify-center gap-1">
+              <i class="ph ph-question text-xs"></i> Perguntar
+            </button>
+            <button type="button" onclick="app.setWhatsAppMode('business')" id="pwa-wa-mode-business" class="px-2 py-1.5 rounded-lg font-bold bg-slate-800/90 text-slate-300 border border-slate-700/80 transition flex items-center justify-center gap-1">
+              <i class="ph ph-briefcase text-xs"></i> Business
+            </button>
+            <button type="button" onclick="app.setWhatsAppMode('normal')" id="pwa-wa-mode-normal" class="px-2 py-1.5 rounded-lg font-bold bg-slate-800/90 text-slate-300 border border-slate-700/80 transition flex items-center justify-center gap-1">
+              <i class="ph ph-whatsapp-logo text-xs"></i> Normal
+            </button>
+            <button type="button" onclick="app.setWhatsAppMode('web')" id="pwa-wa-mode-web" class="px-2 py-1.5 rounded-lg font-bold bg-slate-800/90 text-slate-300 border border-slate-700/80 transition flex items-center justify-center gap-1">
+              <i class="ph ph-globe text-xs"></i> Web
+            </button>
+          </div>
+        </div>
       </div>
 
       <!-- Filtro por Etapa do Funil (Pipeline) -->
@@ -541,6 +565,70 @@
     </div>
   </div>
 
+  <!-- MODAL: ESCOLHER WHATSAPP (BUSINESS OU NORMAL) -->
+  <div id="modal-whatsapp-chooser" class="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 hidden" onclick="if(event.target === this) app.closeWhatsAppChooser()">
+    <div class="bg-slate-900 border border-slate-800 w-full max-w-sm rounded-t-3xl sm:rounded-2xl p-5 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center text-lg shrink-0">
+            <i class="ph ph-whatsapp-logo"></i>
+          </div>
+          <div>
+            <h3 class="text-sm font-extrabold text-white">Enviar por qual WhatsApp?</h3>
+            <p id="wa-chooser-client-info" class="text-[11px] text-slate-400 truncate max-w-[210px]">Escolha o aplicativo para abrir</p>
+          </div>
+        </div>
+        <button type="button" onclick="app.closeWhatsAppChooser()" class="w-8 h-8 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center transition">
+          <i class="ph ph-x text-sm"></i>
+        </button>
+      </div>
+
+      <div class="space-y-2.5">
+        <button type="button" onclick="app.confirmWhatsAppChoice('business')" class="w-full p-3 rounded-2xl bg-teal-600/15 hover:bg-teal-600/25 border border-teal-500/40 text-left flex items-center justify-between gap-3 active:scale-[0.99] transition">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-teal-500/20 text-teal-300 flex items-center justify-center text-xl shrink-0">
+              <i class="ph ph-briefcase"></i>
+            </div>
+            <div>
+              <div class="text-xs font-black text-white">WhatsApp Business</div>
+              <div id="wa-chooser-sub-business" class="text-[10px] text-teal-300/90">Abrir direto no app Business</div>
+            </div>
+          </div>
+          <i class="ph ph-caret-right text-teal-400"></i>
+        </button>
+
+        <button type="button" onclick="app.confirmWhatsAppChoice('normal')" class="w-full p-3 rounded-2xl bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/40 text-left flex items-center justify-between gap-3 active:scale-[0.99] transition">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-300 flex items-center justify-center text-xl shrink-0">
+              <i class="ph ph-whatsapp-logo"></i>
+            </div>
+            <div>
+              <div class="text-xs font-black text-white">WhatsApp Normal</div>
+              <div id="wa-chooser-sub-normal" class="text-[10px] text-emerald-300/90">Abrir direto no WhatsApp pessoal</div>
+            </div>
+          </div>
+          <i class="ph ph-caret-right text-emerald-400"></i>
+        </button>
+
+        <div class="grid grid-cols-2 gap-2 pt-0.5">
+          <button type="button" onclick="app.confirmWhatsAppChoice('web')" class="p-2.5 rounded-xl bg-slate-800/90 hover:bg-slate-800 border border-slate-700 text-center flex flex-col items-center gap-1 transition">
+            <i class="ph ph-globe text-base text-indigo-400"></i>
+            <span class="text-[11px] font-bold text-white">WhatsApp Web</span>
+          </button>
+          <button type="button" onclick="app.confirmWhatsAppChoice('default')" class="p-2.5 rounded-xl bg-slate-800/90 hover:bg-slate-800 border border-slate-700 text-center flex flex-col items-center gap-1 transition">
+            <i class="ph ph-arrow-square-out text-base text-slate-300"></i>
+            <span class="text-[11px] font-bold text-white">Padrão (wa.me)</span>
+          </button>
+        </div>
+      </div>
+
+      <label class="flex items-center gap-2 pt-2 border-t border-slate-800 cursor-pointer select-none">
+        <input type="checkbox" id="wa-chooser-remember" class="rounded bg-slate-950 border-slate-700 text-emerald-500 focus:ring-0">
+        <span class="text-[11px] text-slate-400">Lembrar minha escolha (não perguntar toda vez)</span>
+      </label>
+    </div>
+  </div>
+
   <!-- JAVASCRIPT PRINCIPAL DO APLICATIVO -->
   <script>
     // Configuração oficial do Firebase Cloud
@@ -556,7 +644,7 @@
     // Registro do Service Worker PWA
     let deferredPrompt = null;
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js?v=3').catch(err => console.log('SW fail:', err));
+      navigator.serviceWorker.register('./sw.js?v=4').catch(err => console.log('SW fail:', err));
     }
 
     window.addEventListener('beforeinstallprompt', (e) => {
@@ -580,6 +668,8 @@
       recoveryStageFilter: 'all',
       recoverySearch: '',
       recoveryState: {},
+      whatsappMode: 'ask',
+      pendingWhatsApp: null,
       activeTab: 'orders',
       startDate: '',
       endDate: '',
@@ -609,6 +699,7 @@
 
       async init() {
         this.initDates();
+        this.loadWhatsAppMode();
         this.loadRecoverySettings();
         this.loadRecoveryState();
         this.initFirebase();
@@ -1245,9 +1336,9 @@
                 </span>
 
                 ${waUrl ? `
-                  <a href="${waUrl}" target="_blank" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white text-[11px] font-extrabold flex items-center gap-1.5 shadow-md shadow-emerald-600/20 transition">
+                  <button type="button" onclick="app.sendOrderWhatsApp('${order.id}')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white text-[11px] font-extrabold flex items-center gap-1.5 shadow-md shadow-emerald-600/20 transition">
                     <i class="ph ph-whatsapp-logo text-sm"></i> Chamar no WhatsApp
-                  </a>
+                  </button>
                 ` : `
                   <span class="text-[10px] text-slate-500">Sem telefone cadastrado</span>
                 `}
@@ -1495,6 +1586,180 @@
         this.renderRecovery();
       },
 
+      loadWhatsAppMode() {
+        try {
+          const saved = localStorage.getItem('qf_whatsapp_mode');
+          if (saved && ['ask', 'business', 'normal', 'web', 'default'].includes(saved)) {
+            this.whatsappMode = saved;
+          } else {
+            this.whatsappMode = 'ask';
+          }
+        } catch(e) {
+          this.whatsappMode = 'ask';
+        }
+        this.updateWhatsAppModeUi();
+      },
+
+      setWhatsAppMode(mode) {
+        if (!['ask', 'business', 'normal', 'web', 'default'].includes(mode)) mode = 'ask';
+        this.whatsappMode = mode;
+        try {
+          localStorage.setItem('qf_whatsapp_mode', mode);
+        } catch(e) {}
+        this.updateWhatsAppModeUi();
+      },
+
+      updateWhatsAppModeUi() {
+        const mode = this.whatsappMode || 'ask';
+        const hints = {
+          ask: 'Perguntar ao clicar',
+          business: 'Direto no WA Business',
+          normal: 'Direto no WA Normal',
+          web: 'Direto no WhatsApp Web',
+          default: 'Link padrão (wa.me)'
+        };
+        const hintEl = document.getElementById('pwa-wa-mode-hint');
+        if (hintEl) hintEl.innerText = hints[mode] || hints.ask;
+
+        ['ask', 'business', 'normal', 'web'].forEach(m => {
+          const btn = document.getElementById('pwa-wa-mode-' + m);
+          if (!btn) return;
+          if (m === mode) {
+            const activeColors = {
+              ask: 'bg-indigo-600 text-white border-indigo-500/80 shadow-sm',
+              business: 'bg-teal-600 text-white border-teal-500/80 shadow-sm',
+              normal: 'bg-emerald-600 text-white border-emerald-500/80 shadow-sm',
+              web: 'bg-sky-600 text-white border-sky-500/80 shadow-sm'
+            };
+            btn.className = 'px-2 py-1.5 rounded-lg font-bold border transition flex items-center justify-center gap-1 ' + (activeColors[m] || activeColors.ask);
+          } else {
+            btn.className = 'px-2 py-1.5 rounded-lg font-bold bg-slate-800/90 text-slate-300 border border-slate-700/80 hover:text-white transition flex items-center justify-center gap-1';
+          }
+        });
+      },
+
+      buildWhatsAppUrl(cleanPhone, msg, mode) {
+        const encodedText = encodeURIComponent(msg || '');
+        const fallbackWaMe = `https://wa.me/${cleanPhone}${encodedText ? '?text=' + encodedText : ''}`;
+        const webUrl = `https://web.whatsapp.com/send?phone=${cleanPhone}${encodedText ? '&text=' + encodedText : ''}`;
+        const ua = navigator.userAgent || '';
+        const isAndroid = /android/i.test(ua);
+        const isIOS = /iphone|ipad|ipod/i.test(ua);
+
+        if (mode === 'web') return { url: webUrl, useLocation: false };
+        if (mode === 'default') return { url: fallbackWaMe, useLocation: false };
+
+        if (mode === 'business') {
+          if (isAndroid) {
+            const intentUrl = `intent://send?phone=${cleanPhone}${encodedText ? '&text=' + encodedText : ''}#Intent;scheme=whatsapp;package=com.whatsapp.w4b;S.browser_fallback_url=${encodeURIComponent(fallbackWaMe)};end`;
+            return { url: intentUrl, useLocation: true };
+          }
+          if (isIOS) {
+            return { url: `whatsapp-smb://send?phone=${cleanPhone}${encodedText ? '&text=' + encodedText : ''}`, useLocation: true };
+          }
+          // Desktop PC: WhatsApp Business costuma rodar no WhatsApp Web
+          return { url: webUrl, useLocation: false };
+        }
+
+        if (mode === 'normal') {
+          if (isAndroid) {
+            const intentUrl = `intent://send?phone=${cleanPhone}${encodedText ? '&text=' + encodedText : ''}#Intent;scheme=whatsapp;package=com.whatsapp;S.browser_fallback_url=${encodeURIComponent(fallbackWaMe)};end`;
+            return { url: intentUrl, useLocation: true };
+          }
+          if (isIOS) {
+            return { url: `whatsapp://send?phone=${cleanPhone}${encodedText ? '&text=' + encodedText : ''}`, useLocation: true };
+          }
+          // Desktop PC: tenta abrir o app Desktop instalado (whatsapp://)
+          return { url: `whatsapp://send?phone=${cleanPhone}${encodedText ? '&text=' + encodedText : ''}`, useLocation: true };
+        }
+
+        return { url: fallbackWaMe, useLocation: false };
+      },
+
+      openWhatsAppWithMode(cleanPhone, msg, mode) {
+        const target = this.buildWhatsAppUrl(cleanPhone, msg, mode);
+        if (target.useLocation) {
+          window.location.href = target.url;
+        } else {
+          window.open(target.url, '_blank', 'noopener');
+        }
+      },
+
+      launchWhatsAppDispatch(payload) {
+        const mode = this.whatsappMode || 'ask';
+        if (mode !== 'ask') {
+          if (typeof payload.onDispatched === 'function') payload.onDispatched();
+          this.openWhatsAppWithMode(payload.phone, payload.msg, mode);
+          return;
+        }
+
+        this.pendingWhatsApp = payload;
+        const infoEl = document.getElementById('wa-chooser-client-info');
+        if (infoEl) {
+          infoEl.innerText = `${payload.clientName || 'Cliente'} • +${payload.phone}`;
+        }
+        const ua = navigator.userAgent || '';
+        const isMobile = /android|iphone|ipad|ipod/i.test(ua);
+        const subBiz = document.getElementById('wa-chooser-sub-business');
+        const subNorm = document.getElementById('wa-chooser-sub-normal');
+        if (subBiz) subBiz.innerText = isMobile ? 'Abrir direto no app Business' : 'Abrir no WhatsApp Web (navegador)';
+        if (subNorm) subNorm.innerText = isMobile ? 'Abrir direto no WhatsApp pessoal' : 'Abrir no app WhatsApp Desktop';
+
+        const chk = document.getElementById('wa-chooser-remember');
+        if (chk) chk.checked = false;
+
+        const modal = document.getElementById('modal-whatsapp-chooser');
+        if (modal) modal.classList.remove('hidden');
+      },
+
+      confirmWhatsAppChoice(chosenMode) {
+        const payload = this.pendingWhatsApp;
+        const remember = document.getElementById('wa-chooser-remember')?.checked;
+        if (remember) {
+          this.setWhatsAppMode(chosenMode);
+        }
+        this.closeWhatsAppChooser();
+        if (!payload) return;
+        if (typeof payload.onDispatched === 'function') payload.onDispatched();
+        this.openWhatsAppWithMode(payload.phone, payload.msg, chosenMode);
+      },
+
+      closeWhatsAppChooser() {
+        const modal = document.getElementById('modal-whatsapp-chooser');
+        if (modal) modal.classList.add('hidden');
+        this.pendingWhatsApp = null;
+      },
+
+      sendOrderWhatsApp(orderId) {
+        const order = (this.data.orders || []).find(o => String(o.id) === String(orderId));
+        if (!order) return;
+        const activeQuiz = this.quizzes.find(q => q.id === this.selectedQuizId);
+        const country = this.settings.recoveryCountry || (activeQuiz && activeQuiz.recovery && activeQuiz.recovery.country) || 'BR';
+        const cleanPhone = this.normalizeWhatsAppPhone(order.whatsapp || order.phone, country);
+        if (!cleanPhone || cleanPhone.length < 10) {
+          alert('⚠️ Telefone do cliente não informado ou incompleto no checkout.');
+          return;
+        }
+        const rawName = this.resolveCustomerName(order);
+        const hasRealName = rawName && !['cliente', 'anônimo', 'anonimo', '-', 'null', 'undefined'].includes(rawName.toLowerCase());
+        const firstName = hasRealName ? rawName.split(/\s+/)[0] : 'Cliente';
+        const valFormatted = order.amountFormatted || this.formatCurrency(order.amount, order);
+        const isPending = ['waiting_payment', 'pending', 'pendente'].includes(String(order.status || '').toLowerCase());
+        let msg = isPending ? this.buildRecoveryMessage(1, order) : (this.settings.whatsappTemplate || '');
+        if (!isPending) {
+          msg = msg.replace(/\{{1,2}\s*(nome|primeiro_nome|primeironome|cliente|name|first_name)\s*\}{1,2}/gi, firstName);
+          msg = msg.replace(/\{{1,2}\s*(nome_completo|nomecompleto|full_name)\s*\}{1,2}/gi, rawName);
+          msg = msg.replace(/\{{1,2}\s*(produto|product|oferta|quiz)\s*\}{1,2}/gi, order.product || (activeQuiz ? (activeQuiz.productTitle || activeQuiz.title) : 'Produto'));
+          msg = msg.replace(/\{{1,2}\s*(valor|preco|preço|amount|price)\s*\}{1,2}/gi, valFormatted);
+          if (this.parseSpintax) msg = this.parseSpintax(msg);
+        }
+        this.launchWhatsAppDispatch({
+          phone: cleanPhone,
+          msg,
+          clientName: rawName
+        });
+      },
+
       sendRecoveryMessage(orderId, stage) {
         const order = (this.data.orders || []).find(o => String(o.id) === String(orderId));
         if (!order) return;
@@ -1506,20 +1771,25 @@
         }
 
         const msg = this.buildRecoveryMessage(stage, order);
-        const waUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`;
+        const rawName = this.resolveCustomerName(order);
 
-        const key = String(order.id);
-        if (!this.recoveryState) this.recoveryState = {};
-        this.recoveryState[key] = {
-          ...(this.recoveryState[key] || {}),
-          lastStage: stage,
-          lastSentAt: new Date().toISOString(),
-          lastMessage: msg
-        };
-        this.saveRecoveryState();
-
-        window.open(waUrl, '_blank');
-        this.renderRecovery();
+        this.launchWhatsAppDispatch({
+          phone: cleanPhone,
+          msg,
+          clientName: rawName,
+          onDispatched: () => {
+            const key = String(order.id);
+            if (!this.recoveryState) this.recoveryState = {};
+            this.recoveryState[key] = {
+              ...(this.recoveryState[key] || {}),
+              lastStage: stage,
+              lastSentAt: new Date().toISOString(),
+              lastMessage: msg
+            };
+            this.saveRecoveryState();
+            this.renderRecovery();
+          }
+        });
       },
 
       copyRecoveryMessage(orderId, stage) {

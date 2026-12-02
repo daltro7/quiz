@@ -30,6 +30,8 @@ const App = {
 
   currentEditingStepIndex: 0,
   refreshTimeout: null,
+  whatsappMode: 'ask',
+  pendingWhatsApp: null,
 
   // Firebase Cloud State
   firebaseApp: null,
@@ -51,6 +53,7 @@ const App = {
 
   init() {
     this.loadQuizzesFromStorage();
+    this.loadWhatsAppMode();
     this.initFirebase();
     this.initFullPhoneViewState();
     if (this.quizzes && this.quizzes.length > 0) {
@@ -4899,23 +4902,27 @@ const App = {
 
                   let waBtn = '<span class="text-slate-500">-</span>';
                   if (rawPhone) {
+                    const safeNameUri = encodeURIComponent(order.name || 'Cliente').replace(/'/g, '%27');
+                    const safePhoneUri = encodeURIComponent(finalPhone).replace(/'/g, '%27');
                     if (isPending) {
                       const msg = isMx ? 
                         `Hola ${order.name || ''}, vi que generaste tu pedido para ${order.product || 'el producto'} pero aún no lo completas. ¿Tienes alguna duda?` :
                         `Olá ${order.name || ''}, vi que você gerou o Pix para ${order.product || 'o produto'} mas ainda não concluiu. Posso te ajudar com alguma dúvida?`;
+                      const safeMsgUri = encodeURIComponent(msg).replace(/'/g, '%27');
                       waBtn = `
-                        <a href="https://wa.me/${finalPhone}?text=${encodeURIComponent(msg)}" target="_blank" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] transition shadow-md shadow-emerald-600/20" title="${isMx ? 'Recuperar Pedido WhatsApp' : 'Recuperar Pix'}">
+                        <button type="button" onclick="App.triggerAnalyticsWhatsApp('${safePhoneUri}', '${safeMsgUri}', '${safeNameUri}')" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] transition shadow-md shadow-emerald-600/20" title="${isMx ? 'Recuperar Pedido WhatsApp' : 'Recuperar Pix'}">
                           <i class="ph ph-whatsapp-logo text-sm"></i> ${isMx ? 'Recuperar Pedido' : 'Recuperar Pix'}
-                        </a>
+                        </button>
                       `;
                     } else {
                       const msgAppr = isMx ?
                         `Hola ${order.name || ''}, ¡tu pedido de ${order.product || 'el producto'} fue confirmado con éxito! Bienvenido(a).` :
                         `Olá ${order.name || ''}, seu pedido de ${order.product || 'o produto'} foi confirmado com sucesso! Seja bem-vindo(a).`;
+                      const safeMsgApprUri = encodeURIComponent(msgAppr).replace(/'/g, '%27');
                       waBtn = `
-                        <a href="https://wa.me/${finalPhone}?text=${encodeURIComponent(msgAppr)}" target="_blank" class="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300 font-mono font-bold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20 text-[11px]" title="Chamar no WhatsApp">
+                        <button type="button" onclick="App.triggerAnalyticsWhatsApp('${safePhoneUri}', '${safeMsgApprUri}', '${safeNameUri}')" class="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300 font-mono font-bold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20 text-[11px]" title="Chamar no WhatsApp">
                           <i class="ph ph-whatsapp-logo text-sm"></i> ${this.escape(order.whatsapp)}
-                        </a>
+                        </button>
                       `;
                     }
                   }
@@ -6486,11 +6493,15 @@ const App = {
       const stageBadgeText = activeStage.title ? activeStage.title.split(' - ')[0] : ('Etapa ' + (stageIdx + 1));
       const valText = order.amount ? (isMx ? ('$' + order.amount + ' MXN') : ('R$ ' + Number(order.amount).toFixed(2))) : 'PIX';
 
+      const safePhoneUri = cleanPhone ? encodeURIComponent(cleanPhone).replace(/'/g, '%27') : '';
+      const safeMsgUri = encodeURIComponent(msg).replace(/'/g, '%27');
+      const safeNameUri = encodeURIComponent(rawName || 'Cliente').replace(/'/g, '%27');
+      const safeOrderId = String(order.id).replace(/'/g, "\\'");
       const waBtn = waUrl 
-        ? '<a href="' + waUrl + '" target="_blank" onclick="App.trackQuizRecoverySent(\'' + order.id + '\', ' + stageIdx + ')" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-sm">' +
+        ? '<button type="button" onclick="App.triggerQuizRecoverySend(\'' + safePhoneUri + '\', \'' + safeMsgUri + '\', \'' + safeNameUri + '\', \'' + safeOrderId + '\', ' + stageIdx + ')" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-sm">' +
             '<i class="ph ph-whatsapp-logo text-sm"></i>' +
             '<span>Enviar ' + stageBadgeText + ' (' + (isMx ? 'México' : 'Brasil') + ')</span>' +
-          '</a>'
+          '</button>'
         : '<span class="text-[10px] text-amber-400 font-semibold flex items-center gap-1"><i class="ph ph-warning"></i> Sem WhatsApp</span>';
 
       return '<div class="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5 space-y-2.5 transition hover:border-slate-700">' +
@@ -6526,6 +6537,177 @@ const App = {
         '</div>' +
       '</div>';
     }).join('');
+  },
+
+  loadWhatsAppMode() {
+    try {
+      const saved = localStorage.getItem('qf_whatsapp_mode');
+      if (saved && ['ask', 'business', 'normal', 'web', 'default'].includes(saved)) {
+        this.whatsappMode = saved;
+      } else {
+        this.whatsappMode = 'ask';
+      }
+    } catch(e) {
+      this.whatsappMode = 'ask';
+    }
+    this.updateWhatsAppModeUi();
+  },
+
+  setWhatsAppMode(mode) {
+    if (!['ask', 'business', 'normal', 'web', 'default'].includes(mode)) mode = 'ask';
+    this.whatsappMode = mode;
+    try {
+      localStorage.setItem('qf_whatsapp_mode', mode);
+    } catch(e) {}
+    this.updateWhatsAppModeUi();
+  },
+
+  updateWhatsAppModeUi() {
+    const mode = this.whatsappMode || 'ask';
+    const hints = {
+      ask: 'Perguntar ao clicar',
+      business: 'Direto no WA Business',
+      normal: 'Direto no WA Normal',
+      web: 'Direto no WhatsApp Web',
+      default: 'Link padrão (wa.me)'
+    };
+    const hintEl = document.getElementById('pc-wa-mode-hint');
+    if (hintEl) hintEl.innerText = hints[mode] || hints.ask;
+
+    ['ask', 'business', 'normal', 'web'].forEach(m => {
+      const btn = document.getElementById('pc-wa-mode-' + m);
+      if (!btn) return;
+      if (m === mode) {
+        const activeColors = {
+          ask: 'bg-indigo-600 text-white border-indigo-500/80 shadow-sm',
+          business: 'bg-teal-600 text-white border-teal-500/80 shadow-sm',
+          normal: 'bg-emerald-600 text-white border-emerald-500/80 shadow-sm',
+          web: 'bg-sky-600 text-white border-sky-500/80 shadow-sm'
+        };
+        btn.className = 'px-2.5 py-1.5 rounded-lg font-bold border transition flex items-center justify-center gap-1 ' + (activeColors[m] || activeColors.ask);
+      } else {
+        btn.className = 'px-2.5 py-1.5 rounded-lg font-bold bg-slate-800/90 text-slate-300 border border-slate-700/80 hover:text-white transition flex items-center justify-center gap-1';
+      }
+    });
+  },
+
+  buildWhatsAppUrl(cleanPhone, msg, mode) {
+    const encodedText = encodeURIComponent(msg || '');
+    const fallbackWaMe = 'https://wa.me/' + cleanPhone + (encodedText ? '?text=' + encodedText : '');
+    const webUrl = 'https://web.whatsapp.com/send?phone=' + cleanPhone + (encodedText ? '&text=' + encodedText : '');
+    const ua = navigator.userAgent || '';
+    const isAndroid = /android/i.test(ua);
+    const isIOS = /iphone|ipad|ipod/i.test(ua);
+
+    if (mode === 'web') return { url: webUrl, useLocation: false };
+    if (mode === 'default') return { url: fallbackWaMe, useLocation: false };
+
+    if (mode === 'business') {
+      if (isAndroid) {
+        const intentUrl = 'intent://send?phone=' + cleanPhone + (encodedText ? '&text=' + encodedText : '') + '#Intent;scheme=whatsapp;package=com.whatsapp.w4b;S.browser_fallback_url=' + encodeURIComponent(fallbackWaMe) + ';end';
+        return { url: intentUrl, useLocation: true };
+      }
+      if (isIOS) {
+        return { url: 'whatsapp-smb://send?phone=' + cleanPhone + (encodedText ? '&text=' + encodedText : ''), useLocation: true };
+      }
+      // Desktop PC: abre no WhatsApp Web (onde o Business costuma estar logado)
+      return { url: webUrl, useLocation: false };
+    }
+
+    if (mode === 'normal') {
+      if (isAndroid) {
+        const intentUrl = 'intent://send?phone=' + cleanPhone + (encodedText ? '&text=' + encodedText : '') + '#Intent;scheme=whatsapp;package=com.whatsapp;S.browser_fallback_url=' + encodeURIComponent(fallbackWaMe) + ';end';
+        return { url: intentUrl, useLocation: true };
+      }
+      if (isIOS) {
+        return { url: 'whatsapp://send?phone=' + cleanPhone + (encodedText ? '&text=' + encodedText : ''), useLocation: true };
+      }
+      // Desktop PC: abre direto o app WhatsApp Desktop instalado
+      return { url: 'whatsapp://send?phone=' + cleanPhone + (encodedText ? '&text=' + encodedText : ''), useLocation: true };
+    }
+
+    return { url: fallbackWaMe, useLocation: false };
+  },
+
+  openWhatsAppWithMode(cleanPhone, msg, mode) {
+    const target = this.buildWhatsAppUrl(cleanPhone, msg, mode);
+    if (target.useLocation) {
+      window.location.href = target.url;
+    } else {
+      window.open(target.url, '_blank', 'noopener');
+    }
+  },
+
+  launchWhatsAppDispatch(payload) {
+    const mode = this.whatsappMode || 'ask';
+    if (mode !== 'ask') {
+      if (typeof payload.onDispatched === 'function') payload.onDispatched();
+      this.openWhatsAppWithMode(payload.phone, payload.msg, mode);
+      return;
+    }
+
+    this.pendingWhatsApp = payload;
+    const infoEl = document.getElementById('pc-wa-chooser-client-info');
+    if (infoEl) {
+      infoEl.innerText = (payload.clientName || 'Cliente') + ' • +' + payload.phone;
+    }
+    const ua = navigator.userAgent || '';
+    const isMobile = /android|iphone|ipad|ipod/i.test(ua);
+    const subBiz = document.getElementById('pc-wa-chooser-sub-business');
+    const subNorm = document.getElementById('pc-wa-chooser-sub-normal');
+    if (subBiz) subBiz.innerText = isMobile ? 'Abrir direto no app Business' : 'Abrir no WhatsApp Web (navegador)';
+    if (subNorm) subNorm.innerText = isMobile ? 'Abrir direto no WhatsApp pessoal' : 'Abrir no app WhatsApp Desktop';
+
+    const chk = document.getElementById('pc-wa-chooser-remember');
+    if (chk) chk.checked = false;
+
+    const modal = document.getElementById('modal-whatsapp-chooser');
+    if (modal) modal.classList.remove('hidden');
+  },
+
+  confirmWhatsAppChoice(chosenMode) {
+    const payload = this.pendingWhatsApp;
+    const remember = document.getElementById('pc-wa-chooser-remember')?.checked;
+    if (remember) {
+      this.setWhatsAppMode(chosenMode);
+    }
+    this.closeWhatsAppChooser();
+    if (!payload) return;
+    if (typeof payload.onDispatched === 'function') payload.onDispatched();
+    this.openWhatsAppWithMode(payload.phone, payload.msg, chosenMode);
+  },
+
+  closeWhatsAppChooser() {
+    const modal = document.getElementById('modal-whatsapp-chooser');
+    if (modal) modal.classList.add('hidden');
+    this.pendingWhatsApp = null;
+  },
+
+  triggerQuizRecoverySend(encodedPhone, encodedMsg, encodedName, orderId, stageIdx) {
+    const phone = decodeURIComponent(encodedPhone || '');
+    const msg = decodeURIComponent(encodedMsg || '');
+    const clientName = decodeURIComponent(encodedName || 'Cliente');
+    if (!phone) return;
+    this.launchWhatsAppDispatch({
+      phone,
+      msg,
+      clientName,
+      onDispatched: () => {
+        this.trackQuizRecoverySent(orderId, stageIdx);
+      }
+    });
+  },
+
+  triggerAnalyticsWhatsApp(encodedPhone, encodedMsg, encodedName) {
+    const phone = decodeURIComponent(encodedPhone || '');
+    const msg = decodeURIComponent(encodedMsg || '');
+    const clientName = decodeURIComponent(encodedName || 'Cliente');
+    if (!phone) return;
+    this.launchWhatsAppDispatch({
+      phone,
+      msg,
+      clientName
+    });
   },
 
   trackQuizRecoverySent(orderId, stageIdx) {
