@@ -5665,6 +5665,212 @@ const QuizTemplateEngine = {
     };
     window.QuizApp = QuizApp;
 
+    // Memória de Retorno Autônoma (roda ANTES do QuizApp.init e vigia etapa marcada + pitch nativo/iframe)
+    (function() {
+      try {
+        if (window.QUIZFORGE_PREVIEW) return;
+        var steps = (QUIZ_CONFIG && Array.isArray(QUIZ_CONFIG.steps)) ? QUIZ_CONFIG.steps : [];
+        var hasMarked = steps.some(function(s) { return s && s.returnMemoryEnabled === true; });
+        if (!hasMarked) return;
+
+        var quizId = (QUIZ_CONFIG && QUIZ_CONFIG.id) ? String(QUIZ_CONFIG.id) : 'default';
+        var CHAVE_ETAPA = 'qf_rm_step_' + quizId;
+        var CHAVE_PITCH = 'qf_rm_pitch_' + quizId;
+        var CHAVE_COMPLETA = 'qf_return_memory_' + quizId;
+        var COOKIE_ETAPA = CHAVE_ETAPA.replace(/[^a-zA-Z0-9_]/g, '_');
+        var COOKIE_PITCH = CHAVE_PITCH.replace(/[^a-zA-Z0-9_]/g, '_');
+
+        function lerCookie(nome) {
+          try {
+            var parts = ('; ' + (document.cookie || '')).split('; ' + nome + '=');
+            if (parts.length === 2) return decodeURIComponent(parts.pop().split(';').shift() || '');
+          } catch (e) {}
+          return null;
+        }
+        function gravarCookie(nome, valor) {
+          try {
+            document.cookie = nome + '=' + encodeURIComponent(String(valor)) + '; max-age=2592000; path=/; SameSite=Lax';
+          } catch (e) {}
+        }
+        function apagarCookie(nome) {
+          try {
+            document.cookie = nome + '=; max-age=0; path=/; SameSite=Lax';
+          } catch (e) {}
+        }
+        function lerLS(chave) {
+          try { return window.localStorage.getItem(chave); } catch (e) { return null; }
+        }
+        function gravarLS(chave, valor) {
+          try { window.localStorage.setItem(chave, String(valor)); } catch (e) {}
+        }
+        function removerLS(chave) {
+          try { window.localStorage.removeItem(chave); } catch (e) {}
+        }
+
+        // Atalho de reset para testes (?reset_memory=1 ou ?limpar_memoria=1)
+        var urlParams = new URLSearchParams(window.location.search || '');
+        if (urlParams.get('reset_memory') === '1' || urlParams.get('limpar_memoria') === '1') {
+          removerLS(CHAVE_ETAPA);
+          removerLS(CHAVE_PITCH);
+          removerLS(CHAVE_COMPLETA);
+          apagarCookie(COOKIE_ETAPA);
+          apagarCookie(COOKIE_PITCH);
+          if (QuizApp && typeof QuizApp.clearReturnMemoryCookie === 'function') QuizApp.clearReturnMemoryCookie();
+          return;
+        }
+
+        function lerIndiceSalvo() {
+          var v = lerLS(CHAVE_ETAPA);
+          if (v !== null && v !== '' && !isNaN(parseInt(v, 10))) return parseInt(v, 10);
+          var c = lerCookie(COOKIE_ETAPA);
+          if (c !== null && c !== '' && !isNaN(parseInt(c, 10))) return parseInt(c, 10);
+          var full = QuizApp.readReturnMemory();
+          if (full && typeof full.stepIndex === 'number') return full.stepIndex;
+          return -1;
+        }
+
+        function lerMapaPitch() {
+          var out = {};
+          try {
+            var raw = lerLS(CHAVE_PITCH) || lerCookie(COOKIE_PITCH);
+            if (raw === '1') return { _all: true };
+            if (raw) {
+              var parsed = JSON.parse(raw);
+              if (parsed && typeof parsed === 'object') out = parsed;
+            }
+          } catch (e) {}
+          var full = QuizApp.readReturnMemory();
+          if (full && full.pitchPassedSteps && typeof full.pitchPassedSteps === 'object') {
+            out = Object.assign({}, full.pitchPassedSteps, out);
+          }
+          return out;
+        }
+
+        function gravarEtapaMarcada(idx) {
+          var anterior = lerIndiceSalvo();
+          var melhor = (anterior >= 0 && anterior > idx) ? anterior : idx;
+          gravarLS(CHAVE_ETAPA, melhor);
+          gravarCookie(COOKIE_ETAPA, melhor);
+          QuizApp.saveReturnMemoryForStep(melhor);
+        }
+
+        function gravarPitchEtapa(idx) {
+          var mapa = lerMapaPitch();
+          if (!mapa[String(idx)]) {
+            mapa[String(idx)] = true;
+            var str = JSON.stringify(mapa);
+            gravarLS(CHAVE_PITCH, str);
+            gravarCookie(COOKIE_PITCH, str);
+            QuizApp.markStepPitchPassed(idx);
+          }
+        }
+
+        // 1. BOOT ANTES DO QuizApp.init(): define window.QUIZ_INITIAL_STEP diretamente!
+        var indiceSalvo = lerIndiceSalvo();
+        if (indiceSalvo >= 0 && indiceSalvo < steps.length && steps[indiceSalvo] && steps[indiceSalvo].returnMemoryEnabled === true) {
+          window.QUIZ_INITIAL_STEP = indiceSalvo;
+
+          // Restaura respostas anteriores se existirem
+          var fullMem = QuizApp.readReturnMemory();
+          if (fullMem) {
+            if (fullMem.userAnswers && typeof fullMem.userAnswers === 'object') QuizApp.userAnswers = fullMem.userAnswers;
+            if (fullMem.customAnswers && typeof fullMem.customAnswers === 'object') QuizApp.customAnswers = fullMem.customAnswers;
+            if (typeof fullMem.totalScore === 'number') QuizApp.totalScore = fullMem.totalScore;
+            if (fullMem.leadData && typeof fullMem.leadData === 'object') QuizApp.leadData = fullMem.leadData;
+          }
+
+          var mapaPitchBoot = lerMapaPitch();
+          var tinhaPitch = !!(mapaPitchBoot._all || mapaPitchBoot[String(indiceSalvo)]);
+          if (steps[indiceSalvo].returnMemoryKeepOfferOpen === true) {
+            if (tinhaPitch) {
+              QuizApp.pitchPassedSteps = Object.assign({}, QuizApp.pitchPassedSteps || {});
+              QuizApp.pitchPassedSteps[String(indiceSalvo)] = true;
+            } else {
+              // Retorno antes do pitch: limpa resume do vídeo para recomeçar do 00:00 no tempo normal
+              try {
+                for (var kIdx = window.localStorage.length - 1; kIdx >= 0; kIdx--) {
+                  var kName = window.localStorage.key(kIdx);
+                  if (kName && (kName.indexOf('qf_tp_time_' + quizId + '_' + indiceSalvo + '_') === 0 || kName.indexOf('tp_time_') === 0)) {
+                    window.localStorage.removeItem(kName);
+                  }
+                }
+              } catch (clearErr) {}
+            }
+          }
+        }
+
+        // 2. VIGIA CONTÍNUO (400ms): garante gravação na etapa marcada e abertura de pitch nativo ou dentro de iframe
+        function vigiar() {
+          try {
+            if (!window.QuizApp) return;
+            var curIdx = window.QuizApp.currentStepIndex;
+            var curStep = steps[curIdx];
+            if (!curStep || curStep.returnMemoryEnabled !== true) return;
+
+            gravarEtapaMarcada(curIdx);
+
+            if (curStep.returnMemoryKeepOfferOpen === true) {
+              var mapa = lerMapaPitch();
+              var jaPassouPitch = !!(mapa._all || mapa[String(curIdx)]);
+
+              // A) Verifica elementos nativos do QuizForge / TurboPlayer
+              var nativePitchEls = document.querySelectorAll('[id^="tp-cta-"], .quiz-video-pitch-block');
+              for (var n = 0; n < nativePitchEls.length; n++) {
+                var nel = nativePitchEls[n];
+                if (nel && (nel.style.display === 'block' || nel.style.display === 'flex')) {
+                  if (!jaPassouPitch) {
+                    gravarPitchEtapa(curIdx);
+                    jaPassouPitch = true;
+                  }
+                }
+              }
+              if (jaPassouPitch && nativePitchEls.length > 0) {
+                for (var n2 = 0; n2 < nativePitchEls.length; n2++) {
+                  var nel2 = nativePitchEls[n2];
+                  if (nel2 && nel2.style.display !== 'block') {
+                    nel2.style.display = 'block';
+                    nel2.style.opacity = '1';
+                  }
+                }
+              }
+
+              // B) Verifica iframes de HTML customizado (ex: TurboPlayer embedado ou #zm-pagina)
+              var frames = document.querySelectorAll('#step-content .custom-html-container iframe');
+              for (var f = 0; f < frames.length; f++) {
+                try {
+                  var doc = frames[f].contentDocument || (frames[f].contentWindow && frames[f].contentWindow.document);
+                  if (!doc) continue;
+                  var pitchNodes = doc.querySelectorAll('[id$="_cta"], #zm-pagina, [data-pitch-reveal]');
+                  var algumVisivel = false;
+                  for (var p = 0; p < pitchNodes.length; p++) {
+                    var pd = pitchNodes[p].style && pitchNodes[p].style.display;
+                    if (pd === 'block' || pd === 'flex') {
+                      algumVisivel = true;
+                      break;
+                    }
+                  }
+                  if (algumVisivel && !jaPassouPitch) {
+                    gravarPitchEtapa(curIdx);
+                    jaPassouPitch = true;
+                  }
+                  if (jaPassouPitch && pitchNodes.length > 0) {
+                    for (var p2 = 0; p2 < pitchNodes.length; p2++) {
+                      if (pitchNodes[p2].style.display !== 'block') {
+                        pitchNodes[p2].style.display = 'block';
+                        pitchNodes[p2].style.opacity = '1';
+                      }
+                    }
+                  }
+                } catch (frameErr) {}
+              }
+            }
+          } catch (e) {}
+        }
+
+        window.setInterval(vigiar, 400);
+      } catch (e) {}
+    })();
+
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', () => { 
         QuizApp.init(); 

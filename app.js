@@ -2442,14 +2442,18 @@ const App = {
   clearReturnMemory() {
     if (!this.currentQuiz) return;
     const quizId = String(this.currentQuiz.id || 'default');
-    const key = 'qf_return_memory_' + quizId;
-    try {
-      localStorage.removeItem(key);
-    } catch (e) {}
-    try {
-      const cName = key.replace(/[^a-zA-Z0-9_]/g, '_');
-      document.cookie = cName + '=; max-age=0; path=/; SameSite=Lax';
-    } catch (e) {}
+    const keys = [
+      'qf_return_memory_' + quizId,
+      'qf_rm_step_' + quizId,
+      'qf_rm_pitch_' + quizId
+    ];
+    keys.forEach(k => {
+      try { localStorage.removeItem(k); } catch (e) {}
+      try {
+        const cName = k.replace(/[^a-zA-Z0-9_]/g, '_');
+        document.cookie = cName + '=; max-age=0; path=/; SameSite=Lax';
+      } catch (e) {}
+    });
     this.showToast('Memória de retorno limpa neste navegador! Você pode testar o quiz do zero.', 'success');
   },
 
