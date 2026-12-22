@@ -2446,6 +2446,10 @@ const App = {
     try {
       localStorage.removeItem(key);
     } catch (e) {}
+    try {
+      const cName = key.replace(/[^a-zA-Z0-9_]/g, '_');
+      document.cookie = cName + '=; max-age=0; path=/; SameSite=Lax';
+    } catch (e) {}
     this.showToast('Memória de retorno limpa neste navegador! Você pode testar o quiz do zero.', 'success');
   },
 

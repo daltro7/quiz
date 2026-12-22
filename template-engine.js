@@ -3372,17 +3372,60 @@ const QuizTemplateEngine = {
         return steps.some(s => s && s.returnMemoryEnabled === true);
       },
 
+      getReturnMemoryCookieName() {
+        const key = this.getReturnMemoryKey();
+        return key.replace(/[^a-zA-Z0-9_]/g, '_');
+      },
+
+      readReturnMemoryCookie() {
+        try {
+          const name = this.getReturnMemoryCookieName() + '=';
+          const parts = ('; ' + (document.cookie || '')).split('; ' + name);
+          if (parts.length === 2) {
+            const val = decodeURIComponent(parts.pop().split(';').shift() || '');
+            const parsed = JSON.parse(val);
+            if (parsed && typeof parsed.stepIndex === 'number') return parsed;
+          }
+        } catch(e) {}
+        return null;
+      },
+
+      writeReturnMemoryCookie(stepIndex, pitchPassedSteps) {
+        try {
+          const name = this.getReturnMemoryCookieName();
+          const compact = JSON.stringify({ stepIndex: stepIndex, pitchPassedSteps: pitchPassedSteps || {} });
+          document.cookie = name + '=' + encodeURIComponent(compact) + '; max-age=2592000; path=/; SameSite=Lax';
+        } catch(e) {}
+      },
+
+      clearReturnMemoryCookie() {
+        try {
+          const name = this.getReturnMemoryCookieName();
+          document.cookie = name + '=; max-age=0; path=/; SameSite=Lax';
+        } catch(e) {}
+      },
+
       readReturnMemory() {
         try {
           const params = new URLSearchParams(window.location.search || '');
           if (params.get('reset_memory') === '1' || params.get('limpar_memoria') === '1') {
             try { localStorage.removeItem(this.getReturnMemoryKey()); } catch(rErr) {}
+            this.clearReturnMemoryCookie();
             return null;
           }
-          const raw = localStorage.getItem(this.getReturnMemoryKey());
-          if (!raw) return null;
-          const parsed = JSON.parse(raw);
-          if (!parsed || typeof parsed.stepIndex !== 'number') return null;
+          let parsed = null;
+          try {
+            const raw = localStorage.getItem(this.getReturnMemoryKey());
+            if (raw) {
+              const p = JSON.parse(raw);
+              if (p && typeof p.stepIndex === 'number') parsed = p;
+            }
+          } catch(lsErr) {}
+
+          // Fallback para Cookie first-party se localStorage estiver bloqueado/vazio (ex: WebViews)
+          if (!parsed) {
+            parsed = this.readReturnMemoryCookie();
+          }
           return parsed;
         } catch(e) {
           return null;
@@ -3400,6 +3443,9 @@ const QuizTemplateEngine = {
             const raw = localStorage.getItem(key);
             if (raw) existing = JSON.parse(raw);
           } catch(e) {}
+          if (!existing) {
+            existing = this.readReturnMemoryCookie();
+          }
 
           // A marquinha só avança, nunca volta para trás
           const bestStepIndex = (existing && typeof existing.stepIndex === 'number' && existing.stepIndex > index)
@@ -3427,7 +3473,12 @@ const QuizTemplateEngine = {
             updatedAt: new Date().toISOString()
           };
 
-          localStorage.setItem(key, JSON.stringify(payload));
+          try {
+            localStorage.setItem(key, JSON.stringify(payload));
+          } catch(lsErr) {}
+
+          // Sempre grava também no Cookie first-party (fallback para WebViews e Safari)
+          this.writeReturnMemoryCookie(bestStepIndex, mergedPitch);
         } catch(e) {}
       },
 
@@ -3823,6 +3874,9 @@ const QuizTemplateEngine = {
           this.clearAllTimers();
           this.currentStepIndex = index;
           const step = this.config.steps[index];
+
+          // Grava Memória de Retorno IMEDIATAMENTE ao entrar na etapa marcada (antes de qualquer script/iframe)
+          this.saveReturnMemoryForStep(index);
           const container = document.getElementById('step-content');
           const totalSteps = this.config.steps.length;
 
@@ -3900,9 +3954,6 @@ const QuizTemplateEngine = {
 
           // Preserva e repassa UTMs para links gerados
           this.applyUtmsToLinks();
-
-          // Grava Memória de Retorno se esta etapa estiver marcada (só avança, nunca volta)
-          this.saveReturnMemoryForStep(index);
 
           // Inicializa Universal Delays e Fake Loaders
           this.initStepTimers(step);
