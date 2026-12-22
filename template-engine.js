@@ -5716,6 +5716,15 @@ const QuizTemplateEngine = {
           apagarCookie(COOKIE_ETAPA);
           apagarCookie(COOKIE_PITCH);
           if (QuizApp && typeof QuizApp.clearReturnMemoryCookie === 'function') QuizApp.clearReturnMemoryCookie();
+          try {
+            urlParams.delete('reset_memory');
+            urlParams.delete('limpar_memoria');
+            var cleanQs = urlParams.toString();
+            var cleanUrl = window.location.pathname + (cleanQs ? '?' + cleanQs : '') + (window.location.hash || '');
+            if (window.history && window.history.replaceState) {
+              window.history.replaceState({}, document.title, cleanUrl);
+            }
+          } catch (histErr) {}
           return;
         }
 
