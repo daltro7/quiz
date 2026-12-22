@@ -2907,8 +2907,37 @@ const QuizTemplateEngine = {
             ? `App.onVideoIframeLoad('${posterId}', '${frameId}')`
             : `QuizApp.onVideoIframeLoad('${posterId}', '${frameId}')`;
 
+          // MODO TURBOPLAYER VSL NO PREVIEW DO EDITOR
+          if (block.turboEnabled) {
+            const tpTitle = block.turboTitle || 'SEU VÍDEO JÁ COMEÇOU!';
+            const tpSub = block.turboSubtitle || 'Clique para ativar o som';
+            const tpOpacity = (block.turboOpacity !== undefined ? parseInt(block.turboOpacity, 10) : 35) / 100;
+            const tpPbColor = block.turboProgressColor || '#10b981';
+            const tpMin = String(parseInt(block.turboPitchMin, 10) || 0).padStart(2, '0');
+            const tpSec = String(parseInt(block.turboPitchSec, 10) || 0).padStart(2, '0');
+            const thumbUrl = videoId ? `https://img.youtube.com/vi/${videoId}/hqdefault.jpg` : '';
+
+            blockHtml += `<div class="video-wrapper ${isVertical ? 'vertical' : 'horizontal'}" style="position:relative; background:#000; border-radius:14px; overflow:hidden; box-shadow:0 16px 32px rgba(0,0,0,0.45);">`;
+            if (thumbUrl) {
+              blockHtml += `<img src="${thumbUrl}" alt="Capa VSL" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0.85;">`;
+            }
+            if (block.turboAutoplay !== false) {
+              blockHtml += `
+                <div style="position:absolute;inset:0;z-index:10;background:rgba(10,15,30,${tpOpacity});display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff;text-align:center;padding:16px;">
+                  <div style="width:54px;height:54px;border-radius:50%;background:linear-gradient(135deg,#7c3aed,#06b6d4);display:flex;align-items:center;justify-content:center;box-shadow:0 0 24px rgba(124,58,237,0.65);margin-bottom:10px;font-size:22px;">🔊</div>
+                  <div style="font-size:15px;font-weight:900;text-transform:uppercase;letter-spacing:-0.3px;">${this.escapeHtml(tpTitle)}</div>
+                  <div style="font-size:12px;color:#c7d2fe;margin-top:4px;font-weight:600;">${this.escapeHtml(tpSub)}</div>
+                </div>
+              `;
+            }
+            if (block.turboProgressBar !== false) {
+              blockHtml += `<div style="position:absolute;bottom:0;left:0;width:100%;height:6px;background:rgba(0,0,0,0.5);z-index:20;"><div style="width:42%;height:100%;background:${this.escapeHtml(tpPbColor)};"></div></div>`;
+            }
+            blockHtml += `<div style="position:absolute;top:8px;left:8px;z-index:25;background:rgba(15,23,42,0.85);color:#c4b5fd;border:1px solid rgba(139,92,246,0.45);padding:3px 8px;border-radius:999px;font-size:10px;font-weight:800;">🚀 TurboPlayer • Pitch ${tpMin}:${tpSec}</div>`;
+            blockHtml += '</div>';
+          }
           // CASO A: VÍDEO DO YOUTUBE
-          if (videoId) {
+          else if (videoId) {
             const embedUrl = this.buildYouTubeEmbedUrl(block);
             const thumbUrl = `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`;
 
@@ -3311,6 +3340,8 @@ const QuizTemplateEngine = {
       totalScore: 0,
       leadData: {},
       stepTimers: [],
+      stepIntervals: [],
+      turboPlayers: [],
       pitchPassedSteps: {},
       utmParams: {},
       sessionId: null,
@@ -3888,6 +3919,12 @@ const QuizTemplateEngine = {
       clearAllTimers() {
         (this.stepTimers || []).forEach(t => clearTimeout(t));
         this.stepTimers = [];
+        (this.stepIntervals || []).forEach(i => clearInterval(i));
+        this.stepIntervals = [];
+        (this.turboPlayers || []).forEach(p => {
+          try { if (p && typeof p.destroy === 'function') p.destroy(); } catch(e) {}
+        });
+        this.turboPlayers = [];
       },
 
       initStepTimers(step) {
@@ -3898,8 +3935,21 @@ const QuizTemplateEngine = {
 
         let maxDelay = 0;
 
-        // 1. Universal Delay em blocos
+        // 1. Universal Delay em blocos (exceto os sincronizados pelo tempo real do vídeo TurboPlayer)
         blocks.forEach((b, bIdx) => {
+          if (b && b.syncWithVideoPitch === true) {
+            if (alreadyPassedPitch) {
+              const elSync = document.getElementById('block-wrap-' + bIdx);
+              if (elSync) {
+                elSync.style.display = 'block';
+                elSync.style.opacity = '1';
+                const f = elSync.querySelector('iframe');
+                if (f) this.setupIframeAutoResize(f);
+              }
+            }
+            return;
+          }
+
           const delay = parseInt(b.delaySeconds, 10) || 0;
           if (delay > 0) {
             if (delay > maxDelay) maxDelay = delay;
@@ -3927,7 +3977,7 @@ const QuizTemplateEngine = {
           }
         });
 
-        // Se a opção "Voltar com a oferta já aberta" estiver ativa, registra quando o tempo do pitch for atingido
+        // Se a opção "Voltar com a oferta já aberta" estiver ativa para delays de página, registra quando atingir
         if (keepOfferOpen && !alreadyPassedPitch && maxDelay > 0) {
           const pitchTimer = setTimeout(() => {
             this.markStepPitchPassed(stepIdx);
@@ -3935,11 +3985,331 @@ const QuizTemplateEngine = {
           this.stepTimers.push(pitchTimer);
         }
 
-        // 2. Fake Loader se houver
+        // 2. Inicializa players TurboPlayer VSL (YouTube e MP4) com Pitch sincronizado ao tempo real assistido
+        this.initTurboPlayers(step, alreadyPassedPitch);
+
+        // 3. Fake Loader se houver
         const loaderBlock = blocks.find(b => b.type === 'fake_loader');
         if (loaderBlock) {
           this.runFakeLoader(loaderBlock);
         }
+      },
+
+      triggerVideoPitchReveal(stepIdx, videoBlockIdx, skipSaveMemory) {
+        try {
+          if (videoBlockIdx !== undefined && videoBlockIdx !== null) {
+            const ctaEl = document.getElementById('tp-cta-' + videoBlockIdx);
+            if (ctaEl) {
+              ctaEl.style.display = 'block';
+              setTimeout(() => {
+                ctaEl.style.opacity = '1';
+                ctaEl.style.transition = 'opacity 0.45s ease';
+              }, 20);
+            }
+          }
+
+          // Revela TODOS os blocos da etapa marcados com "Sincronizar com o Pitch do Vídeo"
+          const syncedEls = document.querySelectorAll('.quiz-video-pitch-block');
+          syncedEls.forEach(el => {
+            if (el.style.display !== 'block') {
+              el.style.display = 'block';
+              const frames = el.querySelectorAll('iframe');
+              frames.forEach(f => this.setupIframeAutoResize(f));
+              setTimeout(() => {
+                el.style.opacity = '1';
+                el.style.transition = 'opacity 0.45s ease';
+                frames.forEach(f => this.setupIframeAutoResize(f));
+              }, 20);
+            }
+          });
+
+          // Garante UTMs nos links recém-exibidos
+          try { this.applyUtmsToLinks(); } catch(uErr) {}
+
+          // Integração com Memória de Retorno ("Voltar com a oferta já aberta")
+          if (!skipSaveMemory) {
+            const step = (this.config && this.config.steps) ? this.config.steps[stepIdx] : null;
+            if (step && step.returnMemoryEnabled === true && step.returnMemoryKeepOfferOpen === true) {
+              this.markStepPitchPassed(stepIdx);
+            }
+          }
+        } catch(e) {
+          console.warn('triggerVideoPitchReveal error:', e);
+        }
+      },
+
+      ensureYouTubeIframeApi(callback) {
+        if (window.YT && window.YT.Player) {
+          callback();
+          return;
+        }
+        window.__qfYtReadyQueue = window.__qfYtReadyQueue || [];
+        window.__qfYtReadyQueue.push(callback);
+        if (!window.__qfYtApiLoading) {
+          window.__qfYtApiLoading = true;
+          const prevReady = window.onYouTubeIframeAPIReady;
+          window.onYouTubeIframeAPIReady = function() {
+            if (typeof prevReady === 'function') {
+              try { prevReady(); } catch(e) {}
+            }
+            const q = window.__qfYtReadyQueue || [];
+            window.__qfYtReadyQueue = [];
+            q.forEach(fn => { try { fn(); } catch(e) {} });
+          };
+          const tag = document.createElement('script');
+          tag.src = 'https://www.youtube.com/iframe_api';
+          const firstScript = document.getElementsByTagName('script')[0];
+          if (firstScript && firstScript.parentNode) {
+            firstScript.parentNode.insertBefore(tag, firstScript);
+          } else {
+            (document.head || document.documentElement).appendChild(tag);
+          }
+        }
+      },
+
+      initTurboPlayers(step, alreadyPassedPitch) {
+        const blocks = (step && step.blocks) || [];
+        const stepIdx = this.currentStepIndex;
+        const quizId = (this.config && this.config.id) ? String(this.config.id) : 'default';
+
+        blocks.forEach((b, bIdx) => {
+          if (!b || b.type !== 'video' || !b.turboEnabled) return;
+          const videoUrl = (b.youtubeUrl || b.videoUrl || '').trim();
+          if (!videoUrl) return;
+
+          const videoId = this.extractYouTubeId(videoUrl);
+          const useAutoplay = b.turboAutoplay !== false;
+          const action = b.turboAutoplayAction || 'restart';
+          const pitchEnabled = b.turboPitchEnabled !== false;
+          const pitchSeconds = ((parseInt(b.turboPitchMin, 10) || 0) * 60) + (parseInt(b.turboPitchSec, 10) || 0);
+          const useResume = b.turboResume !== false;
+          const usePb = b.turboProgressBar !== false;
+          const pbMode = b.turboProgressMode || 'fake';
+          const fakeSeconds = (parseFloat(b.turboFakeMinutes) || 8) * 60;
+          const disableCc = b.turboDisableCc !== false;
+          const resumeKey = 'qf_tp_time_' + quizId + '_' + stepIdx + '_' + bIdx;
+
+          let isMuted = useAutoplay;
+          let pitchShown = !!alreadyPassedPitch;
+
+          if (alreadyPassedPitch) {
+            this.triggerVideoPitchReveal(stepIdx, bIdx, true);
+          }
+
+          const updateProgressAndPitch = (cur, dur) => {
+            if (useResume && cur > 0 && !isMuted) {
+              try { localStorage.setItem(resumeKey, String(cur)); } catch(e) {}
+            }
+            if (usePb) {
+              const bar = document.getElementById('tp-bar-' + bIdx);
+              if (bar) {
+                let progress = 0;
+                if (pbMode === 'fake') {
+                  if (cur < fakeSeconds) {
+                    progress = (cur / Math.max(fakeSeconds, 1)) * 90;
+                  } else {
+                    const rem = Math.max(dur - fakeSeconds, 1);
+                    progress = 90 + Math.min(((cur - fakeSeconds) / rem) * 6, 6);
+                  }
+                } else {
+                  progress = (cur / Math.max(dur, 1)) * 100;
+                }
+                bar.style.width = Math.min(Math.max(progress, 0), 100) + '%';
+              }
+            }
+            if (pitchEnabled && !pitchShown && (!isMuted || !useAutoplay) && cur >= pitchSeconds) {
+              pitchShown = true;
+              this.triggerVideoPitchReveal(stepIdx, bIdx, false);
+            }
+          };
+
+          // CASO A: YOUTUBE COM TURBOPLAYER (YT IFrame API)
+          if (videoId) {
+            this.ensureYouTubeIframeApi(() => {
+              const targetEl = document.getElementById('tp-player-' + bIdx);
+              if (!targetEl || this.currentStepIndex !== stepIdx) return;
+
+              const disableCaptions = (p) => {
+                if (!disableCc || !p) return;
+                try {
+                  if (p.unloadModule) { p.unloadModule('captions'); p.unloadModule('cc'); }
+                  if (p.setOption) { p.setOption('captions', 'track', {}); p.setOption('cc', 'track', {}); }
+                } catch(e) {}
+              };
+
+              let ytPlayer = null;
+              try {
+                ytPlayer = new YT.Player('tp-player-' + bIdx, {
+                  videoId: videoId,
+                  playerVars: {
+                    autoplay: useAutoplay ? 1 : 0,
+                    mute: useAutoplay ? 1 : 0,
+                    controls: 0,
+                    disablekb: 1,
+                    fs: 0,
+                    modestbranding: 1,
+                    rel: 0,
+                    showinfo: 0,
+                    iv_load_policy: 3,
+                    cc_load_policy: 0,
+                    cc_lang_pref: 'none',
+                    playsinline: 1
+                  },
+                  events: {
+                    onReady: (e) => {
+                      disableCaptions(e.target);
+                      if (useResume && !useAutoplay) {
+                        try {
+                          const saved = parseFloat(localStorage.getItem(resumeKey));
+                          if (saved && saved > 3) e.target.seekTo(saved, true);
+                        } catch(rErr) {}
+                      }
+                      if (useAutoplay) {
+                        try { e.target.mute(); e.target.playVideo(); } catch(pErr) {}
+                      }
+                      const loop = setInterval(() => {
+                        if (!ytPlayer || !ytPlayer.getCurrentTime) return;
+                        try {
+                          const cur = ytPlayer.getCurrentTime() || 0;
+                          const dur = ytPlayer.getDuration() || 1;
+                          disableCaptions(ytPlayer);
+                          updateProgressAndPitch(cur, dur);
+                        } catch(lErr) {}
+                      }, 400);
+                      this.stepIntervals.push(loop);
+                    },
+                    onStateChange: (e) => {
+                      disableCaptions(e.target);
+                      const pauseEl = document.getElementById('tp-pause-' + bIdx);
+                      if (pauseEl) {
+                        if (e.data === 2 && !isMuted) {
+                          pauseEl.style.display = 'flex';
+                        } else if (e.data === 1) {
+                          pauseEl.style.display = 'none';
+                        }
+                      }
+                    }
+                  }
+                });
+                this.turboPlayers.push(ytPlayer);
+              } catch(ytErr) {
+                console.warn('TurboPlayer YT init error:', ytErr);
+                return;
+              }
+
+              const ovl = document.getElementById('tp-overlay-' + bIdx);
+              if (ovl) {
+                ovl.onclick = () => {
+                  try {
+                    if (action === 'restart') {
+                      let startAt = 0;
+                      if (useResume) {
+                        try {
+                          const saved = parseFloat(localStorage.getItem(resumeKey));
+                          if (saved && saved > 3) startAt = saved;
+                        } catch(e) {}
+                      }
+                      ytPlayer.seekTo(startAt, true);
+                    }
+                    ytPlayer.unMute();
+                    ytPlayer.setVolume(100);
+                    ytPlayer.playVideo();
+                  } catch(e) {}
+                  isMuted = false;
+                  ovl.style.opacity = '0';
+                  setTimeout(() => { ovl.style.display = 'none'; }, 300);
+                };
+              }
+
+              const shield = document.getElementById('tp-shield-' + bIdx);
+              const pauseEl = document.getElementById('tp-pause-' + bIdx);
+              if (shield) {
+                shield.onclick = () => {
+                  try {
+                    if (ytPlayer.getPlayerState && ytPlayer.getPlayerState() === 1) {
+                      ytPlayer.pauseVideo();
+                    } else {
+                      ytPlayer.playVideo();
+                    }
+                  } catch(e) {}
+                };
+              }
+              if (pauseEl) {
+                pauseEl.onclick = () => {
+                  try { ytPlayer.playVideo(); } catch(e) {}
+                  pauseEl.style.display = 'none';
+                };
+              }
+            });
+          }
+          // CASO B: MP4 DIRETO COM TURBOPLAYER
+          else {
+            const vidEl = document.getElementById('tp-video-' + bIdx);
+            if (!vidEl) return;
+
+            if (useResume && !useAutoplay) {
+              try {
+                const saved = parseFloat(localStorage.getItem(resumeKey));
+                if (saved && saved > 3) vidEl.currentTime = saved;
+              } catch(e) {}
+            }
+
+            const ovl = document.getElementById('tp-overlay-' + bIdx);
+            if (ovl) {
+              ovl.onclick = () => {
+                try {
+                  if (action === 'restart') {
+                    let startAt = 0;
+                    if (useResume) {
+                      try {
+                        const saved = parseFloat(localStorage.getItem(resumeKey));
+                        if (saved && saved > 3) startAt = saved;
+                      } catch(e) {}
+                    }
+                    vidEl.currentTime = startAt;
+                  }
+                  vidEl.muted = false;
+                  vidEl.volume = 1;
+                  vidEl.play().catch(() => {});
+                } catch(e) {}
+                isMuted = false;
+                ovl.style.opacity = '0';
+                setTimeout(() => { ovl.style.display = 'none'; }, 300);
+              };
+            }
+
+            const shield = document.getElementById('tp-shield-' + bIdx);
+            const pauseEl = document.getElementById('tp-pause-' + bIdx);
+            if (shield) {
+              shield.onclick = () => {
+                if (vidEl.paused) {
+                  vidEl.play().catch(() => {});
+                } else {
+                  vidEl.pause();
+                }
+              };
+            }
+            if (pauseEl) {
+              pauseEl.onclick = () => {
+                vidEl.play().catch(() => {});
+                pauseEl.style.display = 'none';
+              };
+            }
+
+            vidEl.addEventListener('pause', () => {
+              if (pauseEl && !isMuted) pauseEl.style.display = 'flex';
+            });
+            vidEl.addEventListener('play', () => {
+              if (pauseEl) pauseEl.style.display = 'none';
+            });
+
+            const loop = setInterval(() => {
+              if (!vidEl) return;
+              updateProgressAndPitch(vidEl.currentTime || 0, vidEl.duration || 1);
+            }, 400);
+            this.stepIntervals.push(loop);
+          }
+        });
       },
 
       runFakeLoader(block) {
@@ -4060,8 +4430,82 @@ const QuizTemplateEngine = {
               const overlayId = 'quiz-unmute-overlay-' + bIdx;
               const posterId = 'quiz-video-poster-' + bIdx;
 
+              // MODO TURBOPLAYER VSL (YouTube ou MP4 com Anti-Fuga, Capa, Pausa, Barra e Pitch Sync)
+              if (block.turboEnabled) {
+                const useAutoplay = block.turboAutoplay !== false;
+                const tpTitle = block.turboTitle || 'SEU VÍDEO JÁ COMEÇOU!';
+                const tpSub = block.turboSubtitle || 'Clique para ativar o som';
+                const tpOpacity = (block.turboOpacity !== undefined ? parseInt(block.turboOpacity, 10) : 35) / 100;
+                const hideTitle = block.turboHideTitle !== false;
+                const antiEscape = block.turboAntiEscape !== false;
+                const customPause = block.turboCustomPause !== false;
+                const usePb = block.turboProgressBar !== false;
+                const pbColor = block.turboProgressColor || '#10b981';
+                const paddingBottom = isVertical ? '177.77%' : '56.25%';
+                const maxW = isVertical ? '380px' : '100%';
+
+                bHtml += '<div class="tp-vsl-wrapper" style="width:100%;max-width:' + maxW + ';margin:0 auto;">';
+                bHtml += '<div style="position:relative;width:100%;padding-bottom:' + paddingBottom + ';background:#000;border-radius:16px;overflow:hidden;box-shadow:0 20px 40px -15px rgba(0,0,0,0.7);user-select:none;">';
+
+                if (videoId) {
+                  if (hideTitle) {
+                    bHtml += '<div style="position:absolute;top:-14%;left:-6%;width:112%;height:128%;transform:scale(1.06);pointer-events:none;">';
+                    bHtml += '<div id="tp-player-' + bIdx + '" style="width:100%;height:100%;"></div>';
+                    bHtml += '</div>';
+                  } else {
+                    bHtml += '<div id="tp-player-' + bIdx + '" style="position:absolute;top:0;left:0;width:100%;height:100%;"></div>';
+                  }
+                } else {
+                  bHtml += '<video id="tp-video-' + bIdx + '" src="' + this.escapeHtml(videoUrl) + '" ' + (useAutoplay ? 'autoplay muted' : '') + ' playsinline preload="auto" style="position:absolute;top:0;left:0;width:100%;height:100%;object-fit:contain;background:#000;"></video>';
+                }
+
+                if (antiEscape) {
+                  bHtml += '<div id="tp-shield-' + bIdx + '" style="position:absolute;top:0;left:0;width:100%;height:100%;z-index:10;cursor:pointer;"></div>';
+                }
+
+                if (useAutoplay) {
+                  bHtml += '<div id="tp-overlay-' + bIdx + '" style="position:absolute;top:0;left:0;width:100%;height:100%;z-index:20;background:rgba(10,15,30,' + tpOpacity + ');backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff;cursor:pointer;text-align:center;padding:20px;transition:opacity 0.3s ease;">';
+                  bHtml += '<div style="width:68px;height:68px;border-radius:50%;background:linear-gradient(135deg,#7c3aed,#06b6d4);display:flex;align-items:center;justify-content:center;box-shadow:0 0 30px rgba(124,58,237,0.65);margin-bottom:14px;">';
+                  bHtml += '<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>';
+                  bHtml += '</div>';
+                  bHtml += '<div style="font-size:19px;font-weight:900;margin:0 0 6px 0;letter-spacing:-0.4px;text-transform:uppercase;text-shadow:0 2px 10px rgba(0,0,0,0.6);">' + this.escapeHtml(tpTitle) + '</div>';
+                  bHtml += '<div style="font-size:13px;color:#c7d2fe;margin:0;font-weight:600;">' + this.escapeHtml(tpSub) + '</div>';
+                  bHtml += '</div>';
+                }
+
+                if (customPause) {
+                  bHtml += '<div id="tp-pause-' + bIdx + '" style="position:absolute;top:0;left:0;width:100%;height:100%;z-index:30;background:rgba(0,0,0,0.82);backdrop-filter:blur(3px);display:none;flex-direction:column;align-items:center;justify-content:center;color:#fff;cursor:pointer;text-align:center;padding:20px;">';
+                  bHtml += '<div style="width:58px;height:58px;border-radius:50%;background:rgba(255,255,255,0.16);display:flex;align-items:center;justify-content:center;margin-bottom:10px;"><svg width="26" height="26" viewBox="0 0 24 24" fill="#fff"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg></div>';
+                  bHtml += '<div style="font-size:17px;font-weight:800;margin:0 0 4px 0;">Vídeo Pausado</div>';
+                  bHtml += '<div style="font-size:12px;color:#cbd5e1;margin:0;">Clique para continuar assistindo</div>';
+                  bHtml += '</div>';
+                }
+
+                if (usePb) {
+                  bHtml += '<div style="position:absolute;bottom:0;left:0;width:100%;height:6px;background:rgba(0,0,0,0.5);z-index:25;pointer-events:none;">';
+                  bHtml += '<div id="tp-bar-' + bIdx + '" style="width:0%;height:100%;background:' + this.escapeHtml(pbColor) + ';transition:width 0.2s linear;"></div>';
+                  bHtml += '</div>';
+                }
+
+                bHtml += '</div>';
+
+                if (block.turboInlineCtaEnabled) {
+                  const ctaText = block.turboBtnText || 'QUERO GARANTIR MEU ACESSO AGORA';
+                  const ctaUrl = block.turboBtnUrl || '#';
+                  const ctaColor = block.turboBtnColor || '#10b981';
+                  const ctaSub = block.turboBtnSub || '';
+                  bHtml += '<div id="tp-cta-' + bIdx + '" style="display:none;opacity:0;text-align:center;margin-top:18px;">';
+                  bHtml += '<a href="' + this.escapeHtml(ctaUrl) + '" target="_blank" class="quiz-checkout-btn" style="display:inline-block;width:100%;padding:16px 24px;background:' + this.escapeHtml(ctaColor) + ';color:#fff;text-decoration:none;font-weight:900;font-size:16px;border-radius:14px;box-shadow:0 12px 25px -5px rgba(0,0,0,0.35);text-transform:uppercase;letter-spacing:0.4px;">' + this.escapeHtml(ctaText) + '</a>';
+                  if (ctaSub) {
+                    bHtml += '<p style="font-size:12px;color:var(--text-muted);margin:8px 0 0 0;font-weight:500;">' + this.escapeHtml(ctaSub) + '</p>';
+                  }
+                  bHtml += '</div>';
+                }
+
+                bHtml += '</div>';
+              }
               // CASO A: VÍDEO DO YOUTUBE
-              if (videoId) {
+              else if (videoId) {
                 const embedUrl = this.buildYouTubeEmbedUrl(block);
                 const thumbUrl = 'https://img.youtube.com/vi/' + videoId + '/hqdefault.jpg';
 
@@ -4294,7 +4738,9 @@ const QuizTemplateEngine = {
           }
 
           const delay = parseInt(block.delaySeconds, 10) || 0;
-          if (delay > 0) {
+          if (block.syncWithVideoPitch === true) {
+            html += '<div id=\"block-wrap-' + bIdx + '\" class=\"quiz-delayed-block quiz-video-pitch-block\" data-sync-video-pitch=\"true\" style=\"display: none; opacity: 0;\">' + bHtml + '</div>';
+          } else if (delay > 0) {
             html += '<div id=\"block-wrap-' + bIdx + '\" class=\"quiz-delayed-block\" data-delay=\"' + delay + '\" style=\"display: none; opacity: 0;\">' + bHtml + '</div>';
           } else {
             html += bHtml;

@@ -1446,6 +1446,165 @@ const App = {
               <span class="text-[11px] font-semibold text-emerald-400">⚡ Pré-carregar em 2º Plano</span>
             </label>
           </div>
+
+          <!-- MODO TURBOPLAYER VSL (ESTILO VTURB NATIVO) -->
+          <div class="p-3 rounded-xl border ${block.turboEnabled ? 'bg-violet-500/10 border-violet-500/40' : 'bg-slate-900/60 border-slate-800'} space-y-3 transition">
+            <label class="flex items-start gap-2.5 cursor-pointer select-none">
+              <input type="checkbox" ${block.turboEnabled ? 'checked' : ''} onchange="App.updateBlockProp(${stepIdx}, ${bIdx}, 'turboEnabled', this.checked); App.renderSteps();" class="mt-0.5 rounded bg-slate-900 border-slate-600 text-violet-500 focus:ring-0 cursor-pointer">
+              <div class="flex-1 min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-xs font-extrabold ${block.turboEnabled ? 'text-violet-300' : 'text-slate-200'}">🚀 Ativar Modo TurboPlayer VSL (Estilo VTurb)</span>
+                  ${block.turboEnabled ? '<span class="text-[10px] font-black px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-200 border border-violet-400/30">ANTI-FUGA + PITCH SYNC</span>' : ''}
+                </div>
+                <p class="text-[10px] text-slate-400 mt-0.5">Mascara o YouTube/MP4 com escudo anti-fuga, capa pulsante, tela de pausa, barra inteligente e sincronização real pelo tempo assistido do vídeo.</p>
+              </div>
+            </label>
+
+            ${block.turboEnabled ? `
+              <div class="space-y-3 pt-2 border-t border-violet-500/20">
+                <!-- 1. Tempo do Pitch Sincronizado com o Vídeo -->
+                <div class="bg-slate-950/70 p-2.5 rounded-lg border border-emerald-500/30 space-y-2">
+                  <div class="flex items-center justify-between gap-2">
+                    <label class="flex items-center gap-2 cursor-pointer">
+                      <input type="checkbox" ${block.turboPitchEnabled !== false ? 'checked' : ''} onchange="App.updateBlockProp(${stepIdx}, ${bIdx}, 'turboPitchEnabled', this.checked); App.renderSteps();" class="rounded text-emerald-500 focus:ring-0">
+                      <span class="text-[11px] font-extrabold text-emerald-300">🎯 Tempo do Pitch (Dispara blocos sincronizados)</span>
+                    </label>
+                    <span class="text-[10px] font-mono font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                      ${String(parseInt(block.turboPitchMin, 10) || 0).padStart(2, '0')}:${String(parseInt(block.turboPitchSec, 10) || 0).padStart(2, '0')}
+                    </span>
+                  </div>
+                  ${block.turboPitchEnabled !== false ? `
+                    <div class="grid grid-cols-2 gap-2">
+                      <div>
+                        <label class="block text-[10px] text-slate-400 font-bold mb-1">Minutos do vídeo</label>
+                        <input type="number" min="0" max="180" value="${parseInt(block.turboPitchMin, 10) || 0}" onchange="App.updateBlockProp(${stepIdx}, ${bIdx}, 'turboPitchMin', Math.max(0, parseInt(this.value, 10) || 0)); App.renderSteps();" class="w-full bg-slate-900 border border-slate-700 px-2 py-1 rounded text-xs text-white font-mono font-bold">
+                      </div>
+                      <div>
+                        <label class="block text-[10px] text-slate-400 font-bold mb-1">Segundos do vídeo</label>
+                        <input type="number" min="0" max="59" value="${parseInt(block.turboPitchSec, 10) || 0}" onchange="App.updateBlockProp(${stepIdx}, ${bIdx}, 'turboPitchSec', Math.min(59, Math.max(0, parseInt(this.value, 10) || 0))); App.renderSteps();" class="w-full bg-slate-900 border border-slate-700 px-2 py-1 rounded text-xs text-white font-mono font-bold">
+                      </div>
+                    </div>
+                    <p class="text-[10px] text-slate-400">
+                      💡 Qualquer bloco abaixo (Botão, Oferta, HTML, Vídeo, FAQ...) com a opção <b class="text-emerald-300">"Sincronizar com o Pitch do Vídeo"</b> marcada só aparecerá quando o vídeo chegar exatamente nesse tempo assistido.
+                    </p>
+                  ` : ''}
+                </div>
+
+                <!-- 2. Smart AutoPlay & Capa Pulsante -->
+                <div class="bg-slate-950/70 p-2.5 rounded-lg border border-slate-800 space-y-2">
+                  <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" ${block.turboAutoplay !== false ? 'checked' : ''} onchange="App.updateBlockProp(${stepIdx}, ${bIdx}, 'turboAutoplay', this.checked); App.renderSteps();" class="rounded text-violet-500 focus:ring-0">
+                    <span class="text-[11px] font-bold text-slate-200">🔊 Smart AutoPlay Mudo + Capa Pulsante</span>
+                  </label>
+                  ${block.turboAutoplay !== false ? `
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label class="block text-[10px] text-slate-400 font-bold mb-1">Título da Capa</label>
+                        <input type="text" value="${this.escape(block.turboTitle || 'SEU VÍDEO JÁ COMEÇOU!')}" oninput="App.updateBlockProp(${stepIdx}, ${bIdx}, 'turboTitle', this.value)" class="w-full bg-slate-900 border border-slate-700 px-2 py-1 rounded text-xs text-white">
+                      </div>
+                      <div>
+                        <label class="block text-[10px] text-slate-400 font-bold mb-1">Subtítulo da Capa</label>
+                        <input type="text" value="${this.escape(block.turboSubtitle || 'Clique para ativar o som')}" oninput="App.updateBlockProp(${stepIdx}, ${bIdx}, 'turboSubtitle', this.value)" class="w-full bg-slate-900 border border-slate-700 px-2 py-1 rounded text-xs text-white">
+                      </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2">
+                      <div>
+                        <label class="block text-[10px] text-slate-400 font-bold mb-1">Ao clicar na capa</label>
+                        <select onchange="App.updateBlockProp(${stepIdx}, ${bIdx}, 'turboAutoplayAction', this.value)" class="w-full bg-slate-900 border border-slate-700 px-2 py-1 rounded text-xs text-white">
+                          <option value="restart" ${(block.turboAutoplayAction || 'restart') === 'restart' ? 'selected' : ''}>Reiniciar do 00:00</option>
+                          <option value="continue" ${block.turboAutoplayAction === 'continue' ? 'selected' : ''}>Continuar de onde está</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label class="block text-[10px] text-slate-400 font-bold mb-1">Escurecimento da Capa (${block.turboOpacity !== undefined ? block.turboOpacity : 35}%)</label>
+                        <input type="range" min="0" max="85" value="${block.turboOpacity !== undefined ? block.turboOpacity : 35}" oninput="App.updateBlockProp(${stepIdx}, ${bIdx}, 'turboOpacity', parseInt(this.value, 10))" class="w-full accent-violet-500 mt-1">
+                      </div>
+                    </div>
+                  ` : ''}
+                </div>
+
+                <!-- 3. Blindagem Anti-Fuga e Controles -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
+                  <label class="flex items-center gap-2 p-2 rounded bg-slate-950/60 border border-slate-800 cursor-pointer">
+                    <input type="checkbox" ${block.turboAntiEscape !== false ? 'checked' : ''} onchange="App.updateBlockProp(${stepIdx}, ${bIdx}, 'turboAntiEscape', this.checked)" class="rounded text-violet-500 focus:ring-0">
+                    <span class="text-slate-200">🛡️ Escudo Anti-Fuga (bloqueia YouTube)</span>
+                  </label>
+                  <label class="flex items-center gap-2 p-2 rounded bg-slate-950/60 border border-slate-800 cursor-pointer">
+                    <input type="checkbox" ${block.turboHideTitle !== false ? 'checked' : ''} onchange="App.updateBlockProp(${stepIdx}, ${bIdx}, 'turboHideTitle', this.checked)" class="rounded text-violet-500 focus:ring-0">
+                    <span class="text-slate-200">✂️ Zoom/Crop (Ocultar Título e Canal)</span>
+                  </label>
+                  <label class="flex items-center gap-2 p-2 rounded bg-slate-950/60 border border-slate-800 cursor-pointer">
+                    <input type="checkbox" ${block.turboCustomPause !== false ? 'checked' : ''} onchange="App.updateBlockProp(${stepIdx}, ${bIdx}, 'turboCustomPause', this.checked)" class="rounded text-violet-500 focus:ring-0">
+                    <span class="text-slate-200">⏸️ Tela de Pausa Personalizada</span>
+                  </label>
+                  <label class="flex items-center gap-2 p-2 rounded bg-slate-950/60 border border-slate-800 cursor-pointer">
+                    <input type="checkbox" ${block.turboResume !== false ? 'checked' : ''} onchange="App.updateBlockProp(${stepIdx}, ${bIdx}, 'turboResume', this.checked)" class="rounded text-violet-500 focus:ring-0">
+                    <span class="text-slate-200">💾 Lembrar Onde Parou (Resume)</span>
+                  </label>
+                </div>
+
+                <!-- 4. Barra de Progresso Inteligente -->
+                <div class="bg-slate-950/70 p-2.5 rounded-lg border border-slate-800 space-y-2">
+                  <div class="flex items-center justify-between gap-2">
+                    <label class="flex items-center gap-2 cursor-pointer">
+                      <input type="checkbox" ${block.turboProgressBar !== false ? 'checked' : ''} onchange="App.updateBlockProp(${stepIdx}, ${bIdx}, 'turboProgressBar', this.checked); App.renderSteps();" class="rounded text-violet-500 focus:ring-0">
+                      <span class="text-[11px] font-bold text-slate-200">📊 Barra de Progresso Customizada</span>
+                    </label>
+                    <input type="color" value="${block.turboProgressColor || '#10b981'}" onchange="App.updateBlockProp(${stepIdx}, ${bIdx}, 'turboProgressColor', this.value)" class="w-7 h-6 rounded bg-transparent border border-slate-700 cursor-pointer" title="Cor da barra de progresso">
+                  </div>
+                  ${block.turboProgressBar !== false ? `
+                    <div class="grid grid-cols-2 gap-2">
+                      <div>
+                        <label class="block text-[10px] text-slate-400 font-bold mb-1">Modo da Barra</label>
+                        <select onchange="App.updateBlockProp(${stepIdx}, ${bIdx}, 'turboProgressMode', this.value); App.renderSteps();" class="w-full bg-slate-900 border border-slate-700 px-2 py-1 rounded text-xs text-white">
+                          <option value="fake" ${(block.turboProgressMode || 'fake') === 'fake' ? 'selected' : ''}>⚡ Inteligente Rápida (VTurb)</option>
+                          <option value="real" ${block.turboProgressMode === 'real' ? 'selected' : ''}>📏 Real (Linear)</option>
+                        </select>
+                      </div>
+                      ${(block.turboProgressMode || 'fake') === 'fake' ? `
+                        <div>
+                          <label class="block text-[10px] text-slate-400 font-bold mb-1">Base curva rápida (min)</label>
+                          <input type="number" min="1" max="60" value="${parseFloat(block.turboFakeMinutes) || 8}" onchange="App.updateBlockProp(${stepIdx}, ${bIdx}, 'turboFakeMinutes', parseFloat(this.value) || 8)" class="w-full bg-slate-900 border border-slate-700 px-2 py-1 rounded text-xs text-white font-mono">
+                        </div>
+                      ` : '<div></div>'}
+                    </div>
+                  ` : ''}
+                </div>
+
+                <!-- 5. Botão CTA Integrado Opcional (além dos blocos sincronizados abaixo) -->
+                <div class="bg-slate-950/70 p-2.5 rounded-lg border border-slate-800 space-y-2">
+                  <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" ${block.turboInlineCtaEnabled ? 'checked' : ''} onchange="App.updateBlockProp(${stepIdx}, ${bIdx}, 'turboInlineCtaEnabled', this.checked); App.renderSteps();" class="rounded text-emerald-500 focus:ring-0">
+                    <span class="text-[11px] font-bold text-slate-200">🛒 Botão de Checkout integrado no player (opcional)</span>
+                  </label>
+                  ${block.turboInlineCtaEnabled ? `
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label class="block text-[10px] text-slate-400 font-bold mb-1">Texto do Botão</label>
+                        <input type="text" value="${this.escape(block.turboBtnText || 'QUERO GARANTIR MEU ACESSO AGORA')}" oninput="App.updateBlockProp(${stepIdx}, ${bIdx}, 'turboBtnText', this.value)" class="w-full bg-slate-900 border border-slate-700 px-2 py-1 rounded text-xs text-white">
+                      </div>
+                      <div>
+                        <label class="block text-[10px] text-slate-400 font-bold mb-1">Link de Checkout</label>
+                        <input type="url" value="${this.escape(block.turboBtnUrl || '')}" oninput="App.updateBlockProp(${stepIdx}, ${bIdx}, 'turboBtnUrl', this.value)" placeholder="https://pay..." class="w-full bg-slate-900 border border-slate-700 px-2 py-1 rounded text-xs text-white">
+                      </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2">
+                      <div>
+                        <label class="block text-[10px] text-slate-400 font-bold mb-1">Subtexto / Garantia</label>
+                        <input type="text" value="${this.escape(block.turboBtnSub || '🔒 Compra 100% Segura • Acesso Imediato')}" oninput="App.updateBlockProp(${stepIdx}, ${bIdx}, 'turboBtnSub', this.value)" class="w-full bg-slate-900 border border-slate-700 px-2 py-1 rounded text-xs text-white">
+                      </div>
+                      <div class="flex items-end gap-2">
+                        <div class="flex-1">
+                          <label class="block text-[10px] text-slate-400 font-bold mb-1">Cor do Botão</label>
+                          <input type="color" value="${block.turboBtnColor || '#10b981'}" onchange="App.updateBlockProp(${stepIdx}, ${bIdx}, 'turboBtnColor', this.value)" class="w-full h-7 rounded bg-transparent border border-slate-700 cursor-pointer">
+                        </div>
+                      </div>
+                    </div>
+                  ` : ''}
+                </div>
+              </div>
+            ` : ''}
+          </div>
         </div>
       `;
     }
@@ -2150,19 +2309,35 @@ const App = {
       `;
     }
 
-    // Demanda 4: Delay Universal Programável em TODOS os componentes
+    // Demanda 4: Delay Universal Programável + Sincronização com o Pitch do Vídeo em TODOS os componentes
+    const isSyncedPitch = block.syncWithVideoPitch === true;
     const universalDelayControl = `
-      <div class="mt-3 pt-2.5 border-t border-slate-800/80 flex items-center justify-between text-xs">
-        <span class="text-slate-400 font-semibold flex items-center gap-1.5">
-          <i class="ph ph-clock text-indigo-400"></i> Delay de Aparição na Tela:
-        </span>
-        <div class="flex items-center gap-2">
-          <input type="number" min="0" max="300" step="1" 
-            value="${block.delaySeconds || 0}" 
-            onchange="App.updateBlockProp(${stepIdx}, ${bIdx}, 'delaySeconds', parseInt(this.value, 10) || 0)" 
-            class="w-16 bg-slate-900 border border-slate-700 px-2 py-1 rounded text-center font-mono text-white text-xs font-bold">
-          <span class="text-[11px] text-slate-500 font-medium">segundos (0 = imediato)</span>
+      <div class="mt-3 pt-2.5 border-t border-slate-800/80 space-y-2 text-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <label class="flex items-center gap-2 cursor-pointer select-none">
+            <input type="checkbox" ${isSyncedPitch ? 'checked' : ''} onchange="App.updateBlockProp(${stepIdx}, ${bIdx}, 'syncWithVideoPitch', this.checked); App.renderSteps();" class="rounded bg-slate-900 border-slate-600 text-emerald-500 focus:ring-0 cursor-pointer">
+            <span class="text-[11px] font-bold ${isSyncedPitch ? 'text-emerald-300' : 'text-slate-300'} flex items-center gap-1">
+              <span>🎬</span> Sincronizar com o Pitch do Vídeo
+            </span>
+          </label>
+          ${isSyncedPitch ? '<span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Abre no tempo do vídeo</span>' : ''}
         </div>
+        ${!isSyncedPitch ? `
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-slate-400 font-semibold flex items-center gap-1.5">
+              <i class="ph ph-clock text-indigo-400"></i> Delay de Aparição na Tela:
+            </span>
+            <div class="flex items-center gap-2">
+              <input type="number" min="0" max="3600" step="1" 
+                value="${block.delaySeconds || 0}" 
+                onchange="App.updateBlockProp(${stepIdx}, ${bIdx}, 'delaySeconds', parseInt(this.value, 10) || 0)" 
+                class="w-16 bg-slate-900 border border-slate-700 px-2 py-1 rounded text-center font-mono text-white text-xs font-bold">
+              <span class="text-[11px] text-slate-500 font-medium">segundos (0 = imediato)</span>
+            </div>
+          </div>
+        ` : `
+          <p class="text-[10px] text-emerald-300/80 pl-6">Este bloco ficará oculto até o vídeo TurboPlayer desta etapa atingir o segundo do Pitch configurado.</p>
+        `}
       </div>
     `;
 
