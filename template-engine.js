@@ -3748,10 +3748,12 @@ const QuizTemplateEngine = {
         try {
           const links = doc.querySelectorAll('a[href]');
           links.forEach(link => {
+            if (link.dataset && link.dataset.qfIframeEnhanced === '1') return;
             const href = link.getAttribute('href');
             if (!this.isExternalNonYouTubeUrl(href)) return;
-            link.setAttribute('target', '_top');
-            link.setAttribute('rel', 'noopener');
+            if (link.dataset) link.dataset.qfIframeEnhanced = '1';
+            if (link.getAttribute('target') !== '_top') link.setAttribute('target', '_top');
+            if (link.getAttribute('rel') !== 'noopener') link.setAttribute('rel', 'noopener');
             this.bindTrackableLink(link, true);
           });
         } catch(e) {}
@@ -3841,8 +3843,11 @@ const QuizTemplateEngine = {
             this.enhanceIframeLinks(doc);
 
             if (window.MutationObserver && doc.body) {
-              const mo = new MutationObserver(() => {
-                this.enhanceIframeLinks(doc);
+              const mo = new MutationObserver((mutations) => {
+                const hasAddedNodes = mutations && mutations.some(m => m.type === 'childList' && m.addedNodes && m.addedNodes.length > 0);
+                if (hasAddedNodes) {
+                  this.enhanceIframeLinks(doc);
+                }
                 updateHeight();
               });
               mo.observe(doc.body, { childList: true, subtree: true, attributes: true });
