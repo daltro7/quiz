@@ -3018,13 +3018,13 @@ const QuizTemplateEngine = {
 
         if (block.iframeUrl && block.iframeUrl.trim() !== '') {
           blockHtml += `<div class="custom-html-container ${fullClass}">`;
-          blockHtml += `<iframe src="${this.escapeHtml(block.iframeUrl)}" style="width:100%; min-height:${height}; border:none; border-radius:12px; display:block; background:transparent;" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals" loading="lazy"></iframe>`;
+          blockHtml += `<iframe src="${this.escapeHtml(block.iframeUrl)}" style="width:100%; min-height:${height}; border:none; border-radius:12px; display:block; background:transparent;" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-top-navigation-by-user-activation" loading="lazy"></iframe>`;
           blockHtml += '</div>';
         } else if (customHtml && customHtml.trim() !== '') {
           if (isIframe) {
             const frameId = (isPreview ? 'preview-html-frame-' : 'quiz-html-frame-') + bIdx;
             blockHtml += `<div class="custom-html-container ${fullClass}">`;
-            blockHtml += `<iframe id="${frameId}" srcdoc="${this.escapeSrcdoc(customHtml)}" style="width:100%; min-height:${height}; border:none; border-radius:12px; display:block; background:transparent;" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals" loading="lazy"></iframe>`;
+            blockHtml += `<iframe id="${frameId}" srcdoc="${this.escapeSrcdoc(customHtml)}" style="width:100%; min-height:${height}; border:none; border-radius:12px; display:block; background:transparent;" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-top-navigation-by-user-activation" loading="lazy"></iframe>`;
             blockHtml += '</div>';
           } else {
             blockHtml += `<div class="custom-html-container ${fullClass}">${customHtml}</div>`;
@@ -3712,8 +3712,49 @@ const QuizTemplateEngine = {
         }
       },
 
+      isExternalNonYouTubeUrl(href) {
+        if (!href) return false;
+        const h = String(href).trim();
+        if (!/^https?:\\/\\//i.test(h)) return false;
+        const low = h.toLowerCase();
+        if (low.includes('youtube.com') || low.includes('youtu.be') || low.includes('youtube-nocookie.com')) return false;
+        try {
+          const u = new URL(h);
+          return !window.location || !window.location.hostname || u.hostname !== window.location.hostname;
+        } catch(e) {
+          return true;
+        }
+      },
+
       injectUtmsIntoHtmlString(rawHtml) {
-        return rawHtml;
+        if (!rawHtml || typeof rawHtml !== 'string') return rawHtml;
+        try {
+          this.refreshMetaCookies();
+          return rawHtml.replace(/<a\\b([^>]*?)href=(["'])(https?:\\/\\/[^"']+)\\2([^>]*)>/gi, (match, before, quote, href, after) => {
+            if (!this.isExternalNonYouTubeUrl(href)) return match;
+            const enrichedHref = this.appendUtmsToUrl(href);
+            let attrs = (before + ' ' + after)
+              .replace(/\\btarget\\s*=\\s*(["'])[^"']*\\1/gi, '')
+              .replace(/\\brel\\s*=\\s*(["'])[^"']*\\1/gi, '');
+            return '<a ' + attrs.trim() + ' href=' + quote + enrichedHref + quote + ' target="_top" rel="noopener">';
+          });
+        } catch(e) {
+          return rawHtml;
+        }
+      },
+
+      enhanceIframeLinks(doc) {
+        if (!doc) return;
+        try {
+          const links = doc.querySelectorAll('a[href]');
+          links.forEach(link => {
+            const href = link.getAttribute('href');
+            if (!this.isExternalNonYouTubeUrl(href)) return;
+            link.setAttribute('target', '_top');
+            link.setAttribute('rel', 'noopener');
+            this.bindTrackableLink(link, true);
+          });
+        } catch(e) {}
       },
 
       applyUtmsToLinks() {
@@ -3797,8 +3838,13 @@ const QuizTemplateEngine = {
               if (doc.documentElement) ro.observe(doc.documentElement);
             }
 
+            this.enhanceIframeLinks(doc);
+
             if (window.MutationObserver && doc.body) {
-              const mo = new MutationObserver(() => updateHeight());
+              const mo = new MutationObserver(() => {
+                this.enhanceIframeLinks(doc);
+                updateHeight();
+              });
               mo.observe(doc.body, { childList: true, subtree: true, attributes: true });
             }
 
@@ -4781,12 +4827,13 @@ const QuizTemplateEngine = {
 
             if (block.iframeUrl && block.iframeUrl.trim() !== '') {
               bHtml += '<div class=\"custom-html-container ' + fullClass + '\">';
-              bHtml += '<iframe src=\"' + this.escapeHtml(block.iframeUrl.trim()) + '\" style=\"width:100%; min-height:' + height + '; border:none; border-radius:12px; display:block; background:transparent;\" sandbox=\"allow-scripts allow-same-origin allow-forms allow-popups allow-modals\" loading=\"lazy\"></iframe>';
+              bHtml += '<iframe src=\"' + this.escapeHtml(block.iframeUrl.trim()) + '\" style=\"width:100%; min-height:' + height + '; border:none; border-radius:12px; display:block; background:transparent;\" sandbox=\"allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-top-navigation-by-user-activation\" loading=\"lazy\"></iframe>';
               bHtml += '</div>';
             } else if (customHtml && customHtml.trim() !== '') {
               if (isIframe) {
                 bHtml += '<div class=\"custom-html-container ' + fullClass + '\">';
-                bHtml += '<iframe id=\"quiz-html-frame-' + bIdx + '\" srcdoc=\"' + this.escapeSrcdoc(customHtml) + '\" style=\"width:100%; min-height:' + height + '; border:none; border-radius:12px; display:block; background:transparent;\" sandbox=\"allow-scripts allow-same-origin allow-forms allow-popups allow-modals\" loading=\"lazy\"></iframe>';
+                const enhancedCustomHtml = this.injectUtmsIntoHtmlString(customHtml);
+                bHtml += '<iframe id=\"quiz-html-frame-' + bIdx + '\" srcdoc=\"' + this.escapeSrcdoc(enhancedCustomHtml) + '\" style=\"width:100%; min-height:' + height + '; border:none; border-radius:12px; display:block; background:transparent;\" sandbox=\"allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-top-navigation-by-user-activation\" loading=\"lazy\"></iframe>';
                 bHtml += '</div>';
               } else {
                 bHtml += '<div class=\"custom-html-container ' + fullClass + '\">' + customHtml + '</div>';
@@ -5937,17 +5984,15 @@ const QuizTemplateEngine = {
               var mapa = lerMapaPitch();
               var jaPassouPitch = !!(mapa._all || mapa[String(curIdx)]);
 
-              // A) Verifica elementos nativos do QuizForge / TurboPlayer
+              // Verifica se a etapa possui TurboPlayer nativo com Pitch ativo (> 0s)
+              var hasNativeTurboPitch = (curStep.blocks || []).some(function(b) {
+                if (!b || b.type !== 'video' || !b.turboEnabled || b.turboPitchEnabled === false) return false;
+                var pSec = ((parseInt(b.turboPitchMin, 10) || 0) * 60) + (parseInt(b.turboPitchSec, 10) || 0);
+                return pSec > 0;
+              });
+
+              // A) Elementos nativos do QuizForge / TurboPlayer (só revela se já passou do pitch de verdade)
               var nativePitchEls = document.querySelectorAll('[id^="tp-cta-"], .quiz-video-pitch-block');
-              for (var n = 0; n < nativePitchEls.length; n++) {
-                var nel = nativePitchEls[n];
-                if (nel && (nel.style.display === 'block' || nel.style.display === 'flex')) {
-                  if (!jaPassouPitch) {
-                    gravarPitchEtapa(curIdx);
-                    jaPassouPitch = true;
-                  }
-                }
-              }
               if (jaPassouPitch && nativePitchEls.length > 0) {
                 for (var n2 = 0; n2 < nativePitchEls.length; n2++) {
                   var nel2 = nativePitchEls[n2];
@@ -5958,30 +6003,38 @@ const QuizTemplateEngine = {
                 }
               }
 
-              // B) Verifica iframes de HTML customizado (ex: TurboPlayer embedado ou #zm-pagina)
+              // B) Verifica iframes de HTML customizado (ignora iframes dentro de blocos ocultos pelo pitch nativo!)
               var frames = document.querySelectorAll('#step-content .custom-html-container iframe');
               for (var f = 0; f < frames.length; f++) {
                 try {
+                  var parentWrap = frames[f].closest ? frames[f].closest('.quiz-video-pitch-block, .quiz-delayed-block') : null;
+                  var isWrappedAndHidden = !!(parentWrap && parentWrap.style && parentWrap.style.display === 'none');
+                  if (isWrappedAndHidden) continue;
+
                   var doc = frames[f].contentDocument || (frames[f].contentWindow && frames[f].contentWindow.document);
                   if (!doc) continue;
-                  var pitchNodes = doc.querySelectorAll('[id$="_cta"], #zm-pagina, [data-pitch-reveal]');
-                  var algumVisivel = false;
-                  for (var p = 0; p < pitchNodes.length; p++) {
-                    var pd = pitchNodes[p].style && pitchNodes[p].style.display;
-                    if (pd === 'block' || pd === 'flex') {
-                      algumVisivel = true;
-                      break;
+
+                  // Só detecta pitch interno de iframe se NÃO houver TurboPlayer nativo controlando o pitch da etapa
+                  if (!hasNativeTurboPitch) {
+                    var pitchNodes = doc.querySelectorAll('[id$="_cta"], #zm-pagina, [data-pitch-reveal]');
+                    var algumVisivel = false;
+                    for (var p = 0; p < pitchNodes.length; p++) {
+                      var pd = pitchNodes[p].style && pitchNodes[p].style.display;
+                      if (pd === 'block' || pd === 'flex') {
+                        algumVisivel = true;
+                        break;
+                      }
                     }
-                  }
-                  if (algumVisivel && !jaPassouPitch) {
-                    gravarPitchEtapa(curIdx);
-                    jaPassouPitch = true;
-                  }
-                  if (jaPassouPitch && pitchNodes.length > 0) {
-                    for (var p2 = 0; p2 < pitchNodes.length; p2++) {
-                      if (pitchNodes[p2].style.display !== 'block') {
-                        pitchNodes[p2].style.display = 'block';
-                        pitchNodes[p2].style.opacity = '1';
+                    if (algumVisivel && !jaPassouPitch) {
+                      gravarPitchEtapa(curIdx);
+                      jaPassouPitch = true;
+                    }
+                    if (jaPassouPitch && pitchNodes.length > 0) {
+                      for (var p2 = 0; p2 < pitchNodes.length; p2++) {
+                        if (pitchNodes[p2].style.display !== 'block') {
+                          pitchNodes[p2].style.display = 'block';
+                          pitchNodes[p2].style.opacity = '1';
+                        }
                       }
                     }
                   }
