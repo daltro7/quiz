@@ -3341,6 +3341,7 @@ const QuizTemplateEngine = {
       leadData: {},
       stepTimers: [],
       stepIntervals: [],
+      stepCleanups: [],
       turboPlayers: [],
       pitchPassedSteps: {},
       utmParams: {},
@@ -3921,6 +3922,10 @@ const QuizTemplateEngine = {
         this.stepTimers = [];
         (this.stepIntervals || []).forEach(i => clearInterval(i));
         this.stepIntervals = [];
+        (this.stepCleanups || []).forEach(fn => {
+          try { if (typeof fn === 'function') fn(); } catch(e) {}
+        });
+        this.stepCleanups = [];
         (this.turboPlayers || []).forEach(p => {
           try { if (p && typeof p.destroy === 'function') p.destroy(); } catch(e) {}
         });
@@ -4091,12 +4096,96 @@ const QuizTemplateEngine = {
 
           let isMuted = useAutoplay;
           let pitchShown = !!alreadyPassedPitch;
+          let maxSecWatched = 0;
+          let lastSentSec = -1;
+          let lastDur = 0;
+          let hasReportedPlay = false;
+          let pitchReported = false;
+          const autoReportMarks = [3, 10, 30, 60];
+          let nextAutoMarkIdx = 0;
+          let nextMinuteMark = 120;
+
+          const sendRetention = (force) => {
+            try {
+              if (window.IS_BOT || window.QUIZFORGE_PREVIEW) return;
+              if (isMuted && useAutoplay) return;
+              const secNow = Math.max(0, Math.floor(maxSecWatched));
+              const needPlay = !hasReportedPlay;
+              const needPitch = pitchShown && !pitchReported;
+              if (!force && !needPlay && !needPitch) {
+                let hitMark = false;
+                while (nextAutoMarkIdx < autoReportMarks.length && secNow >= autoReportMarks[nextAutoMarkIdx]) {
+                  nextAutoMarkIdx++;
+                  hitMark = true;
+                }
+                if (secNow >= nextMinuteMark) {
+                  nextMinuteMark = Math.floor(secNow / 60) * 60 + 60;
+                  hitMark = true;
+                }
+                if (!hitMark) return;
+              }
+              if (!needPlay && !needPitch && secNow <= lastSentSec) return;
+
+              hasReportedPlay = true;
+              lastSentSec = Math.max(lastSentSec, secNow);
+              if (pitchShown) pitchReported = true;
+
+              const now = new Date();
+              const dateStr = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+              const safeQ = String(quizId).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || 'quiz';
+              const safeS = String(this.sessionId || 'ses').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || 'ses';
+              const docId = safeQ + '_' + safeS + '_s' + stepIdx + '_b' + bIdx;
+              const fbUrl = 'https://firestore.googleapis.com/v1/projects/quizforge-b4253/databases/(default)/documents/vsl_retention/' + encodeURIComponent(docId) + '?key=AIzaSyBWmHeY4k7siSHZ2pvdq2RY1eyNLYtMmBs';
+
+              const body = JSON.stringify({
+                fields: {
+                  quizId: { stringValue: String(quizId) },
+                  sessionId: { stringValue: String(this.sessionId || '') },
+                  stepIndex: { integerValue: String(stepIdx) },
+                  blockIndex: { integerValue: String(bIdx) },
+                  videoId: { stringValue: String(videoId || 'mp4') },
+                  date: { stringValue: dateStr },
+                  timestamp: { integerValue: String(Date.now()) },
+                  maxSec: { integerValue: String(lastSentSec) },
+                  duration: { integerValue: String(Math.max(0, Math.round(lastDur || 0))) },
+                  pitchSec: { integerValue: String(pitchEnabled ? pitchSeconds : 0) },
+                  pitchReached: { booleanValue: !!pitchShown },
+                  played: { booleanValue: true }
+                }
+              });
+
+              fetch(fbUrl, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                keepalive: true,
+                body: body
+              }).catch(() => {});
+            } catch(rErr) {}
+          };
+
+          const onVisChange = () => {
+            if (document.hidden) sendRetention(true);
+          };
+          const onPageHide = () => {
+            sendRetention(true);
+          };
+          document.addEventListener('visibilitychange', onVisChange);
+          window.addEventListener('pagehide', onPageHide);
+          this.stepCleanups.push(() => {
+            document.removeEventListener('visibilitychange', onVisChange);
+            window.removeEventListener('pagehide', onPageHide);
+          });
 
           if (alreadyPassedPitch) {
             this.triggerVideoPitchReveal(stepIdx, bIdx, true);
           }
 
           const updateProgressAndPitch = (cur, dur) => {
+            if (dur && dur > 1) lastDur = dur;
+            if (!isMuted || !useAutoplay) {
+              if (cur > maxSecWatched) maxSecWatched = cur;
+              sendRetention(false);
+            }
             if (useResume && cur > 0 && !isMuted) {
               try { localStorage.setItem(resumeKey, String(cur)); } catch(e) {}
             }
@@ -4120,6 +4209,7 @@ const QuizTemplateEngine = {
             if (pitchEnabled && !pitchShown && (!isMuted || !useAutoplay) && cur >= pitchSeconds) {
               pitchShown = true;
               this.triggerVideoPitchReveal(stepIdx, bIdx, false);
+              sendRetention(true);
             }
           };
 
@@ -4181,12 +4271,12 @@ const QuizTemplateEngine = {
                     onStateChange: (e) => {
                       disableCaptions(e.target);
                       const pauseEl = document.getElementById('tp-pause-' + bIdx);
-                      if (pauseEl) {
-                        if (e.data === 2 && !isMuted) {
-                          pauseEl.style.display = 'flex';
-                        } else if (e.data === 1) {
-                          pauseEl.style.display = 'none';
-                        }
+                      if (e.data === 2 && !isMuted) {
+                        sendRetention(true);
+                        if (pauseEl) pauseEl.style.display = 'flex';
+                      } else if (e.data === 1) {
+                        if (!isMuted || !useAutoplay) sendRetention(false);
+                        if (pauseEl) pauseEl.style.display = 'none';
                       }
                     }
                   }
@@ -4216,6 +4306,7 @@ const QuizTemplateEngine = {
                     ytPlayer.playVideo();
                   } catch(e) {}
                   isMuted = false;
+                  sendRetention(true);
                   ovl.style.opacity = '0';
                   setTimeout(() => { ovl.style.display = 'none'; }, 300);
                 };
@@ -4297,6 +4388,7 @@ const QuizTemplateEngine = {
             }
 
             vidEl.addEventListener('pause', () => {
+              if (!isMuted) sendRetention(true);
               if (pauseEl && !isMuted) pauseEl.style.display = 'flex';
             });
             vidEl.addEventListener('play', () => {

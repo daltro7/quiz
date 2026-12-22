@@ -4969,7 +4969,15 @@ const App = {
             </div>
           </div>
         </div>
+
+        <!-- SEÇÃO DE RETENÇÃO DE VÍDEO (VSL • FIREBASE) -->
+        <div id="vsl-retention-panel" class="mt-6">
+          <div class="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 text-center text-xs text-slate-400">
+            <i class="ph ph-arrows-clockwise animate-spin mr-1"></i> Carregando retenção do vídeo no Firebase...
+          </div>
+        </div>
       `;
+      setTimeout(() => this.loadVslRetentionPanel(false), 30);
     }
 
     // ==========================================
@@ -5940,6 +5948,303 @@ const App = {
       return 'Funil muito grande (>1MB) — salvo localmente';
     }
     return 'Erro na nuvem (' + (code || 'falha') + ') — salvo localmente';
+  },
+
+  async loadVslRetentionPanel(forceRefresh = false) {
+    const panel = document.getElementById('vsl-retention-panel');
+    if (!panel || !this.currentQuiz) return;
+
+    if (!this.firestore || !this.firebaseUser) {
+      panel.innerHTML = `
+        <div class="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 text-center text-xs text-slate-400">
+          🔒 Conecte sua conta Firebase no topo para visualizar a retenção de vídeo (VSL) em tempo real.
+        </div>
+      `;
+      return;
+    }
+
+    const quizId = String(this.currentQuiz.id || '');
+    const startDate = this.analyticsStartDate || '';
+    const endDate = this.analyticsEndDate || '';
+
+    try {
+      if (!this._vslRetentionCache) this._vslRetentionCache = {};
+      const cacheEntry = this._vslRetentionCache[quizId];
+      let allDocs = null;
+
+      if (!forceRefresh && cacheEntry && (Date.now() - cacheEntry.fetchedAt) < 15000) {
+        allDocs = cacheEntry.docs;
+      } else {
+        panel.innerHTML = `
+          <div class="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 text-center text-xs text-slate-400">
+            <i class="ph ph-arrows-clockwise animate-spin mr-1"></i> Buscando retenção da VSL no Firebase...
+          </div>
+        `;
+        const snap = await this.firestore.collection('vsl_retention').where('quizId', '==', quizId).get();
+        allDocs = [];
+        snap.forEach(doc => {
+          const d = doc.data();
+          if (d) allDocs.push(d);
+        });
+        this._vslRetentionCache[quizId] = { fetchedAt: Date.now(), docs: allDocs };
+      }
+
+      const filtered = allDocs.filter(d => {
+        if (!startDate || !endDate) return true;
+        const dStr = String(d.date || '');
+        if (!dStr) return true;
+        return dStr >= startDate && dStr <= endDate;
+      });
+
+      panel.innerHTML = this.buildVslRetentionHtml(filtered, { isMobile: false, refreshFn: 'App.loadVslRetentionPanel(true)' });
+    } catch (err) {
+      console.warn('[QuizForge VSL Retention] Erro ao buscar retenção:', err);
+      panel.innerHTML = `
+        <div class="bg-slate-900/70 border border-amber-500/30 rounded-2xl p-4 text-center text-xs text-amber-300 space-y-1">
+          <div class="font-bold">⚠️ Não foi possível ler a retenção de vídeo no Firebase</div>
+          <div class="text-[11px] text-slate-400">Verifique se as regras do Firestore permitem leitura em <code>vsl_retention</code> para usuários autenticados.</div>
+        </div>
+      `;
+    }
+  },
+
+  buildVslRetentionHtml(docs, opts = {}) {
+    const isMobile = !!opts.isMobile;
+    const refreshFn = opts.refreshFn || 'App.loadVslRetentionPanel(true)';
+    const formatSec = (s) => {
+      if (s === 0) return 'Play';
+      if (s < 60) return s + 's';
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return m + ':' + String(r).padStart(2, '0');
+    };
+
+    if (!Array.isArray(docs) || docs.length === 0) {
+      return `
+        <div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 text-center space-y-2">
+          <div class="text-2xl">🎬</div>
+          <p class="text-xs font-bold text-slate-300">Nenhum dado de retenção de vídeo neste período</p>
+          <p class="text-[11px] text-slate-500 max-w-md mx-auto">
+            Ative o <b>Modo TurboPlayer VSL</b> no bloco de vídeo do seu quiz e exporte o HTML. Assim que visitantes derem play, a curva de retenção segundo a segundo aparecerá aqui automaticamente.
+          </p>
+          <button type="button" onclick="${refreshFn}" class="mt-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-bold border border-slate-700 transition inline-flex items-center gap-1.5">
+            <i class="ph ph-arrows-clockwise"></i> Atualizar Retenção VSL
+          </button>
+        </div>
+      `;
+    }
+
+    const totalPlays = docs.length;
+    let maxWatched = 0;
+    let maxDuration = 0;
+    let pitchSec = 0;
+    let pitchReachedCount = 0;
+    let sumSec = 0;
+
+    docs.forEach(d => {
+      const m = Math.max(0, Number(d.maxSec) || 0);
+      const dur = Math.max(0, Number(d.duration) || 0);
+      const pSec = Math.max(0, Number(d.pitchSec) || 0);
+      if (m > maxWatched) maxWatched = m;
+      if (dur > maxDuration) maxDuration = dur;
+      if (pSec > pitchSec) pitchSec = pSec;
+      if (d.pitchReached || (pSec > 0 && m >= pSec)) pitchReachedCount++;
+      sumSec += m;
+    });
+
+    const avgSec = Math.round(sumSec / totalPlays);
+    const countAt = (sec) => docs.filter(d => (Number(d.maxSec) || 0) >= sec).length;
+    const hook10Count = countAt(10);
+    const hook10Pct = ((hook10Count / totalPlays) * 100).toFixed(1);
+    const min1Count = countAt(60);
+    const min1Pct = ((min1Count / totalPlays) * 100).toFixed(1);
+    const pitchPct = ((pitchReachedCount / totalPlays) * 100).toFixed(1);
+
+    // Marcos exatos pedidos: 0 (Play), 3s, 5s, 8s, 10s, 5 em 5s até 60s, depois 20 em 20s eternamente
+    const marks = [0, 3, 5, 8, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60];
+    const limitSec = Math.max(60, maxWatched, pitchSec, Math.min(maxDuration, Math.max(maxWatched + 40, 120)));
+    const ceilLimit = Math.ceil(limitSec / 20) * 20;
+    for (let s = 80; s <= ceilLimit; s += 20) {
+      marks.push(s);
+    }
+
+    const points = marks.map((sec, idx) => {
+      const count = countAt(sec);
+      const pct = totalPlays > 0 ? (count / totalPlays) * 100 : 0;
+      return { sec, label: formatSec(sec), count, pct, idx };
+    });
+
+    // Identificar maior queda entre dois marcos consecutivos
+    let biggestDrop = null;
+    for (let i = 1; i < points.length; i++) {
+      const lostCount = points[i - 1].count - points[i].count;
+      const lostPct = points[i - 1].pct - points[i].pct;
+      if (lostCount > 0 && (!biggestDrop || lostPct > biggestDrop.lostPct)) {
+        biggestDrop = {
+          from: points[i - 1].label,
+          to: points[i].label,
+          lostCount,
+          lostPct: lostPct.toFixed(1)
+        };
+      }
+    }
+
+    // Construção do Gráfico de Curva SVG estilo VTurb
+    const svgW = isMobile ? 340 : 760;
+    const svgH = isMobile ? 165 : 210;
+    const padL = 34;
+    const padR = 14;
+    const padT = 16;
+    const padB = 26;
+    const plotW = svgW - padL - padR;
+    const plotH = svgH - padT - padB;
+    const denom = Math.max(1, points.length - 1);
+
+    const coords = points.map((pt, i) => {
+      const x = padL + (i / denom) * plotW;
+      const y = padT + (1 - pt.pct / 100) * plotH;
+      return { ...pt, x, y };
+    });
+
+    const linePath = coords.map((c, i) => (i === 0 ? 'M' : 'L') + c.x.toFixed(1) + ',' + c.y.toFixed(1)).join(' ');
+    const areaPath = linePath + ' L' + (padL + plotW).toFixed(1) + ',' + (padT + plotH).toFixed(1) + ' L' + padL.toFixed(1) + ',' + (padT + plotH).toFixed(1) + ' Z';
+
+    // Linha vertical do Pitch no gráfico (se configurado)
+    let pitchLineSvg = '';
+    if (pitchSec > 0) {
+      let pitchIdx = points.findIndex(p => p.sec >= pitchSec);
+      if (pitchIdx === -1) pitchIdx = points.length - 1;
+      const px = padL + (pitchIdx / denom) * plotW;
+      pitchLineSvg = `
+        <line x1="${px.toFixed(1)}" y1="${padT}" x2="${px.toFixed(1)}" y2="${padT + plotH}" stroke="#f59e0b" stroke-width="1.5" stroke-dasharray="4 3" />
+        <text x="${Math.min(px + 4, svgW - 58).toFixed(1)}" y="${padT + 11}" fill="#fbbf24" font-size="9" font-weight="700">🎯 Pitch ${formatSec(pitchSec)}</text>
+      `;
+    }
+
+    const labelStep = Math.max(1, Math.ceil(points.length / (isMobile ? 7 : 12)));
+    const xLabelsSvg = coords.map((c, i) => {
+      if (i !== 0 && i !== coords.length - 1 && i % labelStep !== 0) return '';
+      return `<text x="${c.x.toFixed(1)}" y="${svgH - 6}" text-anchor="middle" fill="#94a3b8" font-size="9" font-family="monospace">${c.label}</text>`;
+    }).join('');
+
+    const dotsSvg = coords.map(c => `
+      <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="${isMobile ? '3' : '3.5'}" fill="#10b981" stroke="#0f172a" stroke-width="1.5">
+        <title>${c.label} — ${c.count} pessoas (${c.pct.toFixed(1)}%)</title>
+      </circle>
+    `).join('');
+
+    const rowsHtml = points.map((pt, i) => {
+      const prev = i > 0 ? points[i - 1] : null;
+      const dropCount = prev ? Math.max(0, prev.count - pt.count) : 0;
+      const dropPct = prev && prev.count > 0 ? ((dropCount / prev.count) * 100).toFixed(1) : '0.0';
+      const isPitchRow = pitchSec > 0 && pt.sec >= pitchSec && (!prev || prev.sec < pitchSec);
+      const isHookZone = pt.sec > 0 && pt.sec <= 10;
+      const barColor = pt.pct >= 60 ? 'from-emerald-500 to-teal-400' : (pt.pct >= 30 ? 'from-indigo-500 to-cyan-400' : 'from-amber-500 to-rose-500');
+
+      return `
+        <div class="grid grid-cols-12 items-center gap-2 py-1.5 px-2.5 rounded-lg ${isPitchRow ? 'bg-amber-500/10 border border-amber-500/30' : 'hover:bg-slate-800/40'} text-[11px]">
+          <div class="col-span-3 sm:col-span-2 font-mono font-extrabold ${isPitchRow ? 'text-amber-300' : (isHookZone ? 'text-violet-300' : 'text-white')} flex items-center gap-1">
+            <span>${pt.label}</span>
+            ${isPitchRow ? '<span title="Tempo do Pitch">🎯</span>' : ''}
+          </div>
+          <div class="col-span-5 sm:col-span-6">
+            <div class="w-full h-2.5 bg-slate-950 rounded-full overflow-hidden border border-slate-800/80">
+              <div class="h-full rounded-full bg-gradient-to-r ${barColor}" style="width: ${Math.max(pt.count > 0 ? 2 : 0, pt.pct).toFixed(1)}%;"></div>
+            </div>
+          </div>
+          <div class="col-span-4 sm:col-span-4 flex items-center justify-end gap-2 font-mono">
+            <span class="text-slate-300 font-bold">${pt.count}</span>
+            <span class="text-emerald-400 font-black w-12 text-right">${pt.pct.toFixed(1)}%</span>
+            ${!isMobile && dropCount > 0 ? `<span class="text-[10px] text-rose-400/90 w-14 text-right">-${dropCount} (-${dropPct}%)</span>` : (!isMobile ? '<span class="w-14 text-right text-slate-600">-</span>' : '')}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    return `
+      <div class="bg-slate-900/90 border border-violet-500/30 rounded-2xl p-4 space-y-4 shadow-xl">
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
+          <div>
+            <h4 class="text-xs sm:text-sm font-black text-white flex items-center gap-2">
+              <span class="w-6 h-6 rounded-lg bg-violet-500/20 text-violet-300 flex items-center justify-center text-sm">🎬</span>
+              Retenção do Vídeo (VSL • Firebase)
+            </h4>
+            <p class="text-[10px] sm:text-[11px] text-slate-400 mt-0.5">Curva real segundo a segundo: 3s, 5s, 8s, 10s, de 5 em 5s até 1 min e de 20 em 20s até o fim</p>
+          </div>
+          <button type="button" onclick="${refreshFn}" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold border border-slate-700 transition flex items-center gap-1">
+            <i class="ph ph-arrows-clockwise text-violet-400"></i> Atualizar
+          </button>
+        </div>
+
+        <!-- KPIs de Retenção da VSL -->
+        <div class="grid grid-cols-2 ${isMobile ? 'gap-2' : 'sm:grid-cols-5 gap-2.5'} text-center">
+          <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5">
+            <div class="text-[10px] text-slate-400 font-bold uppercase">Plays Únicos</div>
+            <div class="text-sm sm:text-base font-black text-white mt-0.5">${totalPlays}</div>
+          </div>
+          <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5">
+            <div class="text-[10px] text-violet-400 font-bold uppercase">Hook (10s)</div>
+            <div class="text-sm sm:text-base font-black text-violet-300 mt-0.5">${hook10Pct}%</div>
+            <div class="text-[10px] text-slate-500">${hook10Count} pessoas</div>
+          </div>
+          <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5">
+            <div class="text-[10px] text-sky-400 font-bold uppercase">Retenção 1 min</div>
+            <div class="text-sm sm:text-base font-black text-sky-300 mt-0.5">${min1Pct}%</div>
+            <div class="text-[10px] text-slate-500">${min1Count} pessoas</div>
+          </div>
+          <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5">
+            <div class="text-[10px] text-amber-400 font-bold uppercase">Chegaram ao Pitch</div>
+            <div class="text-sm sm:text-base font-black text-amber-300 mt-0.5">${pitchSec > 0 ? pitchPct + '%' : '-'}</div>
+            <div class="text-[10px] text-slate-500">${pitchSec > 0 ? pitchReachedCount + ' (' + formatSec(pitchSec) + ')' : 'Sem pitch'}</div>
+          </div>
+          <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5 ${isMobile ? 'col-span-2' : ''}">
+            <div class="text-[10px] text-emerald-400 font-bold uppercase">Tempo Médio</div>
+            <div class="text-sm sm:text-base font-black text-emerald-300 mt-0.5">${formatSec(avgSec)}</div>
+          </div>
+        </div>
+
+        ${biggestDrop ? `
+          <div class="px-3 py-2 rounded-xl bg-rose-500/10 border border-rose-500/30 text-[11px] text-rose-200 flex items-center gap-2">
+            <i class="ph ph-trend-down text-rose-400 text-base shrink-0"></i>
+            <span><b>Maior queda detectada:</b> entre <b>${biggestDrop.from}</b> e <b>${biggestDrop.to}</b> (-${biggestDrop.lostCount} pessoas • -${biggestDrop.lostPct}% da audiência).</span>
+          </div>
+        ` : ''}
+
+        <!-- Gráfico de Curva SVG Estilo VTurb -->
+        <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3 overflow-x-auto">
+          <svg viewBox="0 0 ${svgW} ${svgH}" class="w-full h-auto min-w-[300px]" preserveAspectRatio="xMidYMid meet">
+            <defs>
+              <linearGradient id="vslGrad_${isMobile ? 'm' : 'd'}" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#10b981" stop-opacity="0.38" />
+                <stop offset="100%" stop-color="#6366f1" stop-opacity="0.02" />
+              </linearGradient>
+            </defs>
+            ${[0, 25, 50, 75, 100].map(pct => {
+              const y = padT + (1 - pct / 100) * plotH;
+              return `
+                <line x1="${padL}" y1="${y.toFixed(1)}" x2="${svgW - padR}" y2="${y.toFixed(1)}" stroke="#1e293b" stroke-width="1" />
+                <text x="${padL - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="#64748b" font-size="9" font-family="monospace">${pct}%</text>
+              `;
+            }).join('')}
+            <path d="${areaPath}" fill="url(#vslGrad_${isMobile ? 'm' : 'd'})" />
+            <path d="${linePath}" fill="none" stroke="#10b981" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />
+            ${pitchLineSvg}
+            ${dotsSvg}
+            ${xLabelsSvg}
+          </svg>
+        </div>
+
+        <!-- Tabela Detalhada por Marco -->
+        <div class="bg-slate-950/60 border border-slate-800/80 rounded-xl p-2.5 max-h-[340px] overflow-y-auto space-y-0.5">
+          <div class="grid grid-cols-12 gap-2 px-2.5 pb-1.5 mb-1 border-b border-slate-800 text-[10px] font-bold uppercase text-slate-400">
+            <div class="col-span-3 sm:col-span-2">Tempo</div>
+            <div class="col-span-5 sm:col-span-6">Retenção</div>
+            <div class="col-span-4 sm:col-span-4 text-right">Pessoas / % ${!isMobile ? '/ Queda' : ''}</div>
+          </div>
+          ${rowsHtml}
+        </div>
+      </div>
+    `;
   },
 
   async syncQuizzesFromCloud() {
