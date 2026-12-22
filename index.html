@@ -266,8 +266,11 @@
                 <p class="text-xs text-slate-400">Monte cada etapa combinando blocos modulares em branco ou já prontos.</p>
               </div>
 
-              <!-- Ações da Lista: Rolagem Rápida e Nova Etapa -->
-              <div class="flex items-center gap-2">
+              <!-- Ações da Lista: Memória de Retorno, Rolagem Rápida e Nova Etapa -->
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" onclick="App.clearReturnMemory()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-amber-500/20 text-amber-300 hover:text-amber-200 text-xs font-semibold border border-amber-500/30 transition flex items-center gap-1.5" title="Apaga a memória de retorno salva neste navegador para testar o quiz do zero">
+                  <i class="ph ph-arrow-counter-clockwise"></i> Limpar memória de retorno
+                </button>
                 <button onclick="App.scrollEditor('bottom')" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold border border-slate-700 transition flex items-center gap-1" title="Rolar tela até a última etapa">
                   <i class="ph ph-arrow-down"></i> Fim ↓
                 </button>
@@ -3003,7 +3006,7 @@ function doPost(e) {
   </div>
 
   <!-- Scripts do Construtor (Com cache-buster para atualização imediata na hospedagem) -->
-  <script src="template-engine.js?v=4.4.0"></script>
-  <script src="app.js?v=4.5.0"></script>
+  <script src="template-engine.js?v=4.6.0"></script>
+  <script src="app.js?v=4.6.0"></script>
 </body>
 </html>

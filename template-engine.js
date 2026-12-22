@@ -3311,6 +3311,7 @@ const QuizTemplateEngine = {
       totalScore: 0,
       leadData: {},
       stepTimers: [],
+      pitchPassedSteps: {},
       utmParams: {},
       sessionId: null,
 
@@ -3329,13 +3330,107 @@ const QuizTemplateEngine = {
         }
       },
 
+      getReturnMemoryKey() {
+        const qId = (this.config && this.config.id) ? String(this.config.id) : 'default';
+        return 'qf_return_memory_' + qId;
+      },
+
+      hasAnyReturnMemoryStep() {
+        const steps = (this.config && Array.isArray(this.config.steps)) ? this.config.steps : [];
+        return steps.some(s => s && s.returnMemoryEnabled === true);
+      },
+
+      readReturnMemory() {
+        try {
+          const params = new URLSearchParams(window.location.search || '');
+          if (params.get('reset_memory') === '1' || params.get('limpar_memoria') === '1') {
+            try { localStorage.removeItem(this.getReturnMemoryKey()); } catch(rErr) {}
+            return null;
+          }
+          const raw = localStorage.getItem(this.getReturnMemoryKey());
+          if (!raw) return null;
+          const parsed = JSON.parse(raw);
+          if (!parsed || typeof parsed.stepIndex !== 'number') return null;
+          return parsed;
+        } catch(e) {
+          return null;
+        }
+      },
+
+      saveReturnMemoryForStep(index) {
+        try {
+          const step = (this.config && this.config.steps) ? this.config.steps[index] : null;
+          if (!step || step.returnMemoryEnabled !== true) return;
+
+          const key = this.getReturnMemoryKey();
+          let existing = null;
+          try {
+            const raw = localStorage.getItem(key);
+            if (raw) existing = JSON.parse(raw);
+          } catch(e) {}
+
+          // A marquinha só avança, nunca volta para trás
+          const bestStepIndex = (existing && typeof existing.stepIndex === 'number' && existing.stepIndex > index)
+            ? existing.stepIndex
+            : index;
+
+          const mergedPitch = Object.assign(
+            {},
+            (existing && existing.pitchPassedSteps) ? existing.pitchPassedSteps : {},
+            this.pitchPassedSteps || {}
+          );
+
+          const hasCurrentAnswers = this.userAnswers && Object.keys(this.userAnswers).length > 0;
+          const hasCurrentCustom = this.customAnswers && Object.keys(this.customAnswers).length > 0;
+          const hasCurrentLead = this.leadData && Object.keys(this.leadData).length > 0;
+
+          const payload = {
+            quizId: (this.config && this.config.id) ? String(this.config.id) : 'default',
+            stepIndex: bestStepIndex,
+            pitchPassedSteps: mergedPitch,
+            userAnswers: hasCurrentAnswers ? this.userAnswers : ((existing && existing.userAnswers) || {}),
+            customAnswers: hasCurrentCustom ? this.customAnswers : ((existing && existing.customAnswers) || {}),
+            totalScore: (typeof this.totalScore === 'number' && this.totalScore > 0) ? this.totalScore : ((existing && existing.totalScore) || 0),
+            leadData: hasCurrentLead ? this.leadData : ((existing && existing.leadData) || {}),
+            updatedAt: new Date().toISOString()
+          };
+
+          localStorage.setItem(key, JSON.stringify(payload));
+        } catch(e) {}
+      },
+
+      markStepPitchPassed(index) {
+        try {
+          if (!this.pitchPassedSteps) this.pitchPassedSteps = {};
+          this.pitchPassedSteps[String(index)] = true;
+          this.saveReturnMemoryForStep(index);
+        } catch(e) {}
+      },
+
       init() {
         if (window.QUIZ_HALTED) return;
         try {
           this.sessionId = this.getOrCreateSessionId();
           this.utmParams = this.captureUtms();
           try { this.preloadVideos(this.config.steps); } catch(e) { console.warn('Preload warning:', e); }
-          const startStep = (typeof window.QUIZ_INITIAL_STEP === 'number' && window.QUIZ_INITIAL_STEP < this.config.steps.length) ? window.QUIZ_INITIAL_STEP : 0;
+          let startStep = (typeof window.QUIZ_INITIAL_STEP === 'number' && window.QUIZ_INITIAL_STEP < this.config.steps.length) ? window.QUIZ_INITIAL_STEP : 0;
+
+          // Memória de Retorno: lê antes de mostrar a capa se houver alguma etapa marcada
+          if (!window.QUIZFORGE_PREVIEW && startStep === 0 && this.hasAnyReturnMemoryStep()) {
+            const saved = this.readReturnMemory();
+            if (saved && typeof saved.stepIndex === 'number' && saved.stepIndex >= 0 && saved.stepIndex < this.config.steps.length) {
+              const targetStep = this.config.steps[saved.stepIndex];
+              if (targetStep && targetStep.returnMemoryEnabled === true) {
+                if (saved.userAnswers && typeof saved.userAnswers === 'object') this.userAnswers = saved.userAnswers;
+                if (saved.customAnswers && typeof saved.customAnswers === 'object') this.customAnswers = saved.customAnswers;
+                if (typeof saved.totalScore === 'number') this.totalScore = saved.totalScore;
+                if (saved.leadData && typeof saved.leadData === 'object') this.leadData = saved.leadData;
+                if (saved.pitchPassedSteps && typeof saved.pitchPassedSteps === 'object') this.pitchPassedSteps = saved.pitchPassedSteps;
+                startStep = saved.stepIndex;
+              }
+            }
+          }
+
           this.renderStep(startStep);
         } catch(err) {
           console.error('QuizApp init error:', err);
@@ -3774,6 +3869,9 @@ const QuizTemplateEngine = {
           // Preserva e repassa UTMs para links gerados
           this.applyUtmsToLinks();
 
+          // Grava Memória de Retorno se esta etapa estiver marcada (só avança, nunca volta)
+          this.saveReturnMemoryForStep(index);
+
           // Inicializa Universal Delays e Fake Loaders
           this.initStepTimers(step);
 
@@ -3794,27 +3892,48 @@ const QuizTemplateEngine = {
 
       initStepTimers(step) {
         const blocks = step.blocks || [];
+        const stepIdx = this.currentStepIndex;
+        const keepOfferOpen = !!(step && step.returnMemoryEnabled === true && step.returnMemoryKeepOfferOpen === true);
+        const alreadyPassedPitch = !!(keepOfferOpen && this.pitchPassedSteps && this.pitchPassedSteps[String(stepIdx)] === true);
+
+        let maxDelay = 0;
 
         // 1. Universal Delay em blocos
         blocks.forEach((b, bIdx) => {
           const delay = parseInt(b.delaySeconds, 10) || 0;
           if (delay > 0) {
+            if (delay > maxDelay) maxDelay = delay;
             const el = document.getElementById('block-wrap-' + bIdx);
             if (el) {
-              const timer = setTimeout(() => {
+              if (alreadyPassedPitch) {
                 el.style.display = 'block';
+                el.style.opacity = '1';
                 const f = el.querySelector('iframe');
                 if (f) this.setupIframeAutoResize(f);
-                setTimeout(() => {
-                  el.style.opacity = '1';
-                  el.style.transition = 'opacity 0.4s ease';
+              } else {
+                const timer = setTimeout(() => {
+                  el.style.display = 'block';
+                  const f = el.querySelector('iframe');
                   if (f) this.setupIframeAutoResize(f);
-                }, 20);
-              }, delay * 1000);
-              this.stepTimers.push(timer);
+                  setTimeout(() => {
+                    el.style.opacity = '1';
+                    el.style.transition = 'opacity 0.4s ease';
+                    if (f) this.setupIframeAutoResize(f);
+                  }, 20);
+                }, delay * 1000);
+                this.stepTimers.push(timer);
+              }
             }
           }
         });
+
+        // Se a opção "Voltar com a oferta já aberta" estiver ativa, registra quando o tempo do pitch for atingido
+        if (keepOfferOpen && !alreadyPassedPitch && maxDelay > 0) {
+          const pitchTimer = setTimeout(() => {
+            this.markStepPitchPassed(stepIdx);
+          }, maxDelay * 1000);
+          this.stepTimers.push(pitchTimer);
+        }
 
         // 2. Fake Loader se houver
         const loaderBlock = blocks.find(b => b.type === 'fake_loader');

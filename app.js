@@ -1035,6 +1035,31 @@ const App = {
           </div>
         </div>
 
+        <!-- Memória de Retorno (Checkpoint da Etapa) -->
+        <div class="mb-4 p-3 rounded-xl border ${step.returnMemoryEnabled ? 'bg-emerald-500/10 border-emerald-500/40' : 'bg-slate-950/60 border-slate-800/90'} transition">
+          <label class="flex items-start gap-2.5 cursor-pointer select-none">
+            <input type="checkbox" ${step.returnMemoryEnabled ? 'checked' : ''} onchange="App.toggleStepReturnMemory(${stepIdx}, this.checked)" class="mt-0.5 rounded bg-slate-900 border-slate-600 text-emerald-500 focus:ring-0 cursor-pointer">
+            <div class="flex-1 min-w-0">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="text-xs font-bold ${step.returnMemoryEnabled ? 'text-emerald-300' : 'text-slate-200'}">Se a pessoa sair e voltar, voltar a partir daqui</span>
+                ${step.returnMemoryEnabled ? '<span class="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">Memória ativa</span>' : ''}
+              </div>
+              <p class="text-[11px] text-slate-400 mt-0.5">Quem alcançar esta etapa e sair do quiz volta direto para cá sem refazer as perguntas.</p>
+            </div>
+          </label>
+          ${step.returnMemoryEnabled ? `
+            <div class="mt-2.5 pt-2.5 border-t border-emerald-500/20 pl-6">
+              <label class="flex items-start gap-2 cursor-pointer select-none">
+                <input type="checkbox" ${step.returnMemoryKeepOfferOpen ? 'checked' : ''} onchange="App.toggleStepReturnOfferOpen(${stepIdx}, this.checked)" class="mt-0.5 rounded bg-slate-900 border-slate-600 text-amber-500 focus:ring-0 cursor-pointer">
+                <div>
+                  <span class="text-xs font-bold ${step.returnMemoryKeepOfferOpen ? 'text-amber-300' : 'text-slate-300'}">Voltar com a oferta já aberta</span>
+                  <p class="text-[10px] text-slate-400 mt-0.5">Para etapa com vídeo e pitch (delay): se a pessoa já passou do tempo do pitch, ao voltar o botão e a oferta já aparecem abertos.</p>
+                </div>
+              </label>
+            </div>
+          ` : ''}
+        </div>
+
         <!-- LISTA DE BLOCOS DENTRO DA ETAPA -->
         <div class="space-y-3">
           ${blocks.length === 0 ? `
@@ -2213,6 +2238,40 @@ const App = {
     this.currentQuiz.updatedAt = new Date().toISOString();
     this.saveQuizzesToStorage();
     this.refreshPreview(stepIdx);
+  },
+
+  toggleStepReturnMemory(stepIdx, enabled) {
+    if (!this.currentQuiz || !this.currentQuiz.steps[stepIdx]) return;
+    this.currentQuiz.steps[stepIdx].returnMemoryEnabled = !!enabled;
+    if (!enabled) {
+      this.currentQuiz.steps[stepIdx].returnMemoryKeepOfferOpen = false;
+    }
+    this.currentQuiz.updatedAt = new Date().toISOString();
+    this.saveQuizzesToStorage();
+    this.renderSteps();
+    this.refreshPreview(stepIdx);
+  },
+
+  toggleStepReturnOfferOpen(stepIdx, enabled) {
+    if (!this.currentQuiz || !this.currentQuiz.steps[stepIdx]) return;
+    this.currentQuiz.steps[stepIdx].returnMemoryKeepOfferOpen = !!enabled;
+    if (enabled) {
+      this.currentQuiz.steps[stepIdx].returnMemoryEnabled = true;
+    }
+    this.currentQuiz.updatedAt = new Date().toISOString();
+    this.saveQuizzesToStorage();
+    this.renderSteps();
+    this.refreshPreview(stepIdx);
+  },
+
+  clearReturnMemory() {
+    if (!this.currentQuiz) return;
+    const quizId = String(this.currentQuiz.id || 'default');
+    const key = 'qf_return_memory_' + quizId;
+    try {
+      localStorage.removeItem(key);
+    } catch (e) {}
+    this.showToast('Memória de retorno limpa neste navegador! Você pode testar o quiz do zero.', 'success');
   },
 
   moveStep(stepIdx, direction) {
