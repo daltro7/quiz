@@ -3447,10 +3447,13 @@ const QuizTemplateEngine = {
             existing = this.readReturnMemoryCookie();
           }
 
-          // A marquinha só avança, nunca volta para trás
-          const bestStepIndex = (existing && typeof existing.stepIndex === 'number' && existing.stepIndex > index)
+          // A marquinha só avança entre etapas VÁLIDAS do quiz atual (ignora índices antigos fora de faixa se o quiz mudou de tamanho)
+          const stepsArr = (this.config && Array.isArray(this.config.steps)) ? this.config.steps : [];
+          const existingValid = existing && typeof existing.stepIndex === 'number' && existing.stepIndex >= 0 && existing.stepIndex < stepsArr.length && stepsArr[existing.stepIndex] && stepsArr[existing.stepIndex].returnMemoryEnabled === true;
+          const bestStepIndex = (existingValid && existing.stepIndex > index)
             ? existing.stepIndex
             : index;
+          const bestStepObj = stepsArr[bestStepIndex] || step;
 
           const mergedPitch = Object.assign(
             {},
@@ -3465,6 +3468,7 @@ const QuizTemplateEngine = {
           const payload = {
             quizId: (this.config && this.config.id) ? String(this.config.id) : 'default',
             stepIndex: bestStepIndex,
+            stepId: (bestStepObj && bestStepObj.id) ? String(bestStepObj.id) : '',
             pitchPassedSteps: mergedPitch,
             userAnswers: hasCurrentAnswers ? this.userAnswers : ((existing && existing.userAnswers) || {}),
             customAnswers: hasCurrentCustom ? this.customAnswers : ((existing && existing.customAnswers) || {}),
@@ -3501,15 +3505,37 @@ const QuizTemplateEngine = {
           // Memória de Retorno: lê antes de mostrar a capa se houver alguma etapa marcada
           if (!window.QUIZFORGE_PREVIEW && startStep === 0 && this.hasAnyReturnMemoryStep()) {
             const saved = this.readReturnMemory();
-            if (saved && typeof saved.stepIndex === 'number' && saved.stepIndex >= 0 && saved.stepIndex < this.config.steps.length) {
-              const targetStep = this.config.steps[saved.stepIndex];
-              if (targetStep && targetStep.returnMemoryEnabled === true) {
+            if (saved) {
+              let resolvedIdx = -1;
+              if (saved.stepId) {
+                resolvedIdx = this.config.steps.findIndex(s => s && s.id === saved.stepId && s.returnMemoryEnabled === true);
+              }
+              if (resolvedIdx === -1 && typeof saved.stepIndex === 'number') {
+                if (saved.stepIndex >= 0 && saved.stepIndex < this.config.steps.length && this.config.steps[saved.stepIndex] && this.config.steps[saved.stepIndex].returnMemoryEnabled === true) {
+                  resolvedIdx = saved.stepIndex;
+                } else if (saved.stepIndex >= this.config.steps.length) {
+                  // Fallback seguro: se etapas foram removidas após a gravação, cai na última etapa marcada do quiz
+                  for (let k = this.config.steps.length - 1; k >= 0; k--) {
+                    if (this.config.steps[k] && this.config.steps[k].returnMemoryEnabled === true) {
+                      resolvedIdx = k;
+                      break;
+                    }
+                  }
+                }
+              }
+              if (resolvedIdx >= 0) {
                 if (saved.userAnswers && typeof saved.userAnswers === 'object') this.userAnswers = saved.userAnswers;
                 if (saved.customAnswers && typeof saved.customAnswers === 'object') this.customAnswers = saved.customAnswers;
                 if (typeof saved.totalScore === 'number') this.totalScore = saved.totalScore;
                 if (saved.leadData && typeof saved.leadData === 'object') this.leadData = saved.leadData;
-                if (saved.pitchPassedSteps && typeof saved.pitchPassedSteps === 'object') this.pitchPassedSteps = saved.pitchPassedSteps;
-                startStep = saved.stepIndex;
+                if (saved.pitchPassedSteps && typeof saved.pitchPassedSteps === 'object') {
+                  this.pitchPassedSteps = Object.assign({}, saved.pitchPassedSteps);
+                  const hadAnyPitch = Object.keys(saved.pitchPassedSteps).some(k => saved.pitchPassedSteps[k] === true);
+                  if (hadAnyPitch && saved.stepIndex >= this.config.steps.length) {
+                    this.pitchPassedSteps[String(resolvedIdx)] = true;
+                  }
+                }
+                startStep = resolvedIdx;
               }
             }
           }
@@ -4338,10 +4364,39 @@ const QuizTemplateEngine = {
                 return;
               }
 
+              const ensureYtUnmuted = () => {
+                let attempts = 0;
+                const maxAttempts = 10; // até 4 segundos (10 x 400ms)
+                const unmuteGuard = setInterval(() => {
+                  attempts++;
+                  try {
+                    if (!ytPlayer) {
+                      clearInterval(unmuteGuard);
+                      return;
+                    }
+                    const stillMuted = (typeof ytPlayer.isMuted === 'function' && ytPlayer.isMuted()) ||
+                                       (typeof ytPlayer.getVolume === 'function' && ytPlayer.getVolume() === 0);
+                    if (!stillMuted) {
+                      clearInterval(unmuteGuard);
+                      return;
+                    }
+                    if (typeof ytPlayer.unMute === 'function') ytPlayer.unMute();
+                    if (typeof ytPlayer.setVolume === 'function') ytPlayer.setVolume(100);
+                    if (typeof ytPlayer.playVideo === 'function') ytPlayer.playVideo();
+                  } catch(e) {}
+                  if (attempts >= maxAttempts) {
+                    clearInterval(unmuteGuard);
+                  }
+                }, 400);
+                this.stepIntervals.push(unmuteGuard);
+              };
+
               const ovl = document.getElementById('tp-overlay-' + bIdx);
               if (ovl) {
                 ovl.onclick = () => {
                   try {
+                    if (typeof ytPlayer.unMute === 'function') ytPlayer.unMute();
+                    if (typeof ytPlayer.setVolume === 'function') ytPlayer.setVolume(100);
                     if (action === 'restart') {
                       let startAt = 0;
                       if (useResume) {
@@ -4350,13 +4405,12 @@ const QuizTemplateEngine = {
                           if (saved && saved > 3) startAt = saved;
                         } catch(e) {}
                       }
-                      ytPlayer.seekTo(startAt, true);
+                      if (typeof ytPlayer.seekTo === 'function') ytPlayer.seekTo(startAt, true);
                     }
-                    ytPlayer.unMute();
-                    ytPlayer.setVolume(100);
-                    ytPlayer.playVideo();
+                    if (typeof ytPlayer.playVideo === 'function') ytPlayer.playVideo();
                   } catch(e) {}
                   isMuted = false;
+                  ensureYtUnmuted();
                   sendRetention(true);
                   ovl.style.opacity = '0';
                   setTimeout(() => { ovl.style.display = 'none'; }, 300);
@@ -4371,14 +4425,26 @@ const QuizTemplateEngine = {
                     if (ytPlayer.getPlayerState && ytPlayer.getPlayerState() === 1) {
                       ytPlayer.pauseVideo();
                     } else {
+                      if (!isMuted) {
+                        if (typeof ytPlayer.unMute === 'function') ytPlayer.unMute();
+                        if (typeof ytPlayer.setVolume === 'function') ytPlayer.setVolume(100);
+                      }
                       ytPlayer.playVideo();
+                      if (!isMuted) ensureYtUnmuted();
                     }
                   } catch(e) {}
                 };
               }
               if (pauseEl) {
                 pauseEl.onclick = () => {
-                  try { ytPlayer.playVideo(); } catch(e) {}
+                  try {
+                    if (!isMuted) {
+                      if (typeof ytPlayer.unMute === 'function') ytPlayer.unMute();
+                      if (typeof ytPlayer.setVolume === 'function') ytPlayer.setVolume(100);
+                    }
+                    ytPlayer.playVideo();
+                    if (!isMuted) ensureYtUnmuted();
+                  } catch(e) {}
                   pauseEl.style.display = 'none';
                 };
               }
@@ -4415,6 +4481,21 @@ const QuizTemplateEngine = {
                   vidEl.play().catch(() => {});
                 } catch(e) {}
                 isMuted = false;
+                let mp4Attempts = 0;
+                const mp4Guard = setInterval(() => {
+                  mp4Attempts++;
+                  try {
+                    if (!vidEl || (!vidEl.muted && vidEl.volume > 0)) {
+                      clearInterval(mp4Guard);
+                      return;
+                    }
+                    vidEl.muted = false;
+                    vidEl.volume = 1;
+                    vidEl.play().catch(() => {});
+                  } catch(e) {}
+                  if (mp4Attempts >= 10) clearInterval(mp4Guard);
+                }, 400);
+                this.stepIntervals.push(mp4Guard);
                 ovl.style.opacity = '0';
                 setTimeout(() => { ovl.style.display = 'none'; }, 300);
               };
@@ -5755,9 +5836,35 @@ const QuizTemplateEngine = {
           return out;
         }
 
+        function resolverIndiceValido(rawIdx, fullMem) {
+          if (fullMem && fullMem.stepId) {
+            for (var i = 0; i < steps.length; i++) {
+              if (steps[i] && steps[i].id === fullMem.stepId && steps[i].returnMemoryEnabled === true) {
+                return i;
+              }
+            }
+          }
+          if (typeof rawIdx === 'number' && rawIdx >= 0 && rawIdx < steps.length && steps[rawIdx] && steps[rawIdx].returnMemoryEnabled === true) {
+            return rawIdx;
+          }
+          // Se o quiz teve etapas removidas e o índice salvo ficou >= steps.length (ex: 8 em quiz de 8 etapas),
+          // corrige automaticamente para a última etapa marcada do quiz!
+          if (typeof rawIdx === 'number' && rawIdx >= steps.length) {
+            for (var j = steps.length - 1; j >= 0; j--) {
+              if (steps[j] && steps[j].returnMemoryEnabled === true) {
+                return j;
+              }
+            }
+          }
+          return -1;
+        }
+
         function gravarEtapaMarcada(idx) {
-          var anterior = lerIndiceSalvo();
-          var melhor = (anterior >= 0 && anterior > idx) ? anterior : idx;
+          var anteriorRaw = lerIndiceSalvo();
+          var anteriorValido = (anteriorRaw >= 0 && anteriorRaw < steps.length && steps[anteriorRaw] && steps[anteriorRaw].returnMemoryEnabled === true)
+            ? anteriorRaw
+            : -1;
+          var melhor = (anteriorValido >= 0 && anteriorValido > idx) ? anteriorValido : idx;
           gravarLS(CHAVE_ETAPA, melhor);
           gravarCookie(COOKIE_ETAPA, melhor);
           QuizApp.saveReturnMemoryForStep(melhor);
@@ -5775,12 +5882,19 @@ const QuizTemplateEngine = {
         }
 
         // 1. BOOT ANTES DO QuizApp.init(): define window.QUIZ_INITIAL_STEP diretamente!
-        var indiceSalvo = lerIndiceSalvo();
-        if (indiceSalvo >= 0 && indiceSalvo < steps.length && steps[indiceSalvo] && steps[indiceSalvo].returnMemoryEnabled === true) {
+        var rawIndiceSalvo = lerIndiceSalvo();
+        var fullMem = QuizApp.readReturnMemory();
+        var indiceSalvo = resolverIndiceValido(rawIndiceSalvo, fullMem);
+        if (indiceSalvo >= 0) {
           window.QUIZ_INITIAL_STEP = indiceSalvo;
 
+          // Se o índice salvo era antigo/fora de faixa (ex: 8 → 7), já auto-corrige no storage!
+          if (rawIndiceSalvo !== indiceSalvo) {
+            gravarLS(CHAVE_ETAPA, indiceSalvo);
+            gravarCookie(COOKIE_ETAPA, indiceSalvo);
+          }
+
           // Restaura respostas anteriores se existirem
-          var fullMem = QuizApp.readReturnMemory();
           if (fullMem) {
             if (fullMem.userAnswers && typeof fullMem.userAnswers === 'object') QuizApp.userAnswers = fullMem.userAnswers;
             if (fullMem.customAnswers && typeof fullMem.customAnswers === 'object') QuizApp.customAnswers = fullMem.customAnswers;
@@ -5789,7 +5903,8 @@ const QuizTemplateEngine = {
           }
 
           var mapaPitchBoot = lerMapaPitch();
-          var tinhaPitch = !!(mapaPitchBoot._all || mapaPitchBoot[String(indiceSalvo)]);
+          var tinhaQualquerPitch = Object.keys(mapaPitchBoot).some(function(k) { return mapaPitchBoot[k] === true; });
+          var tinhaPitch = !!(mapaPitchBoot._all || mapaPitchBoot[String(indiceSalvo)] || (rawIndiceSalvo >= steps.length && tinhaQualquerPitch));
           if (steps[indiceSalvo].returnMemoryKeepOfferOpen === true) {
             if (tinhaPitch) {
               QuizApp.pitchPassedSteps = Object.assign({}, QuizApp.pitchPassedSteps || {});
