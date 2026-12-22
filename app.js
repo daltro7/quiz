@@ -4969,16 +4969,18 @@ const App = {
             </div>
           </div>
         </div>
-
-        <!-- SEÇÃO DE RETENÇÃO DE VÍDEO (VSL • FIREBASE) -->
-        <div id="vsl-retention-panel" class="mt-6">
-          <div class="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 text-center text-xs text-slate-400">
-            <i class="ph ph-arrows-clockwise animate-spin mr-1"></i> Carregando retenção do vídeo no Firebase...
-          </div>
-        </div>
       `;
-      setTimeout(() => this.loadVslRetentionPanel(false), 30);
     }
+
+    // SEÇÃO DE RETENÇÃO DE VÍDEO (VSL • FIREBASE) — Sempre visível em qualquer modo do funil!
+    container.innerHTML += `
+      <div id="vsl-retention-panel" class="mt-6">
+        <div class="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 text-center text-xs text-slate-400">
+          <i class="ph ph-arrows-clockwise animate-spin mr-1"></i> Carregando retenção do vídeo no Firebase...
+        </div>
+      </div>
+    `;
+    setTimeout(() => this.loadVslRetentionPanel(false), 30);
 
     // ==========================================
     // SEÇÃO INFERIOR: CENTRAL DE VENDAS & LEADS
