@@ -98,19 +98,35 @@ const App = {
   },
 
   saveQuizzesToStorage() {
+    // 1. Salva no localStorage de forma isolada (se lotar os 5MB do navegador, NUNCA bloqueia a nuvem)
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(this.quizzes));
-      this.showSaveBadge();
-
-      // Sincronização automática na Nuvem Firebase (com debounce de 800ms)
-      if (this.firebaseUser && this.firestore && this.currentQuiz) {
-        clearTimeout(this.cloudSyncDebounceTimer);
-        this.cloudSyncDebounceTimer = setTimeout(() => {
-          this.cloudSaveQuiz(this.currentQuiz, true);
-        }, 800);
-      }
     } catch (err) {
-      console.error('Erro ao salvar quizzes no localStorage:', err);
+      console.warn('[QuizForge] localStorage cheio ou indisponível (seguindo para salvamento em nuvem):', err);
+      // Fallback leve: tenta salvar no localStorage sem o rawHtml pesado dos outros funis
+      try {
+        const currentId = this.currentQuiz ? this.currentQuiz.id : null;
+        const liteQuizzes = (this.quizzes || []).map(q => {
+          if (q.id !== currentId && typeof q.rawHtml === 'string' && q.rawHtml.length > 100000) {
+            return { ...q, rawHtml: '' };
+          }
+          return q;
+        });
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(liteQuizzes));
+      } catch (liteErr) {
+        console.warn('[QuizForge] Fallback leve do localStorage também excedeu cota:', liteErr);
+      }
+    }
+
+    // 2. Sincronização automática na Nuvem Firebase (com debounce de 800ms)
+    if (this.firebaseUser && this.firestore && this.currentQuiz) {
+      this.showSavingBadge();
+      clearTimeout(this.cloudSyncDebounceTimer);
+      this.cloudSyncDebounceTimer = setTimeout(() => {
+        this.cloudSaveQuiz(this.currentQuiz, true);
+      }, 800);
+    } else {
+      this.showSaveBadge(false, 'Salvo localmente');
     }
   },
 
@@ -135,18 +151,27 @@ const App = {
     if (badge) {
       badge.innerHTML = '<i class="ph ph-arrows-clockwise animate-spin"></i> Salvando na Nuvem...';
       badge.className = 'text-[11px] text-amber-400 font-semibold bg-amber-500/10 px-2.5 py-0.5 rounded-full border border-amber-500/20 flex items-center gap-1';
+      badge.title = 'Sincronizando alterações com o Firebase...';
     }
   },
 
-  showSaveBadge(isCloud = true, customMsg = null) {
+  showSaveBadge(isCloud = true, customMsg = null, isError = false) {
     const badge = document.getElementById('save-status-badge');
     if (!badge) return;
     if (this.firebaseUser && isCloud) {
       badge.innerHTML = '<i class="ph ph-cloud-check text-emerald-400"></i> Salvo na Nuvem';
       badge.className = 'text-[11px] text-emerald-400 font-semibold bg-emerald-500/10 px-2.5 py-0.5 rounded-full border border-emerald-500/20 flex items-center gap-1';
+      badge.title = 'Sincronizado com o Firebase Firestore';
+    } else if (isError) {
+      const msg = customMsg || 'Erro ao salvar na nuvem (salvo local)';
+      badge.innerHTML = '<i class="ph ph-warning-circle text-amber-400"></i> ' + msg;
+      badge.className = 'text-[11px] text-amber-300 font-semibold bg-amber-500/15 px-2.5 py-0.5 rounded-full border border-amber-500/30 flex items-center gap-1';
+      badge.title = msg;
     } else {
-      badge.innerHTML = '<i class="ph ph-check-circle"></i> ' + (customMsg || 'Salvo');
+      const msg = customMsg || 'Salvo localmente';
+      badge.innerHTML = '<i class="ph ph-check-circle"></i> ' + msg;
       badge.className = 'text-[11px] text-emerald-400 font-semibold bg-emerald-500/10 px-2.5 py-0.5 rounded-full border border-emerald-500/20 flex items-center gap-1';
+      badge.title = msg;
     }
   },
 
@@ -5650,6 +5675,39 @@ const App = {
     }
   },
 
+  getUtf8ByteSize(str) {
+    if (!str) return 0;
+    try {
+      if (typeof TextEncoder !== 'undefined') {
+        return new TextEncoder().encode(str).length;
+      }
+      return new Blob([str]).size;
+    } catch (e) {
+      return str.length * 2;
+    }
+  },
+
+  formatCloudError(err) {
+    const code = (err && err.code) ? String(err.code).toLowerCase() : '';
+    const msg = (err && err.message) ? String(err.message).toLowerCase() : '';
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return 'Sem internet (salvo localmente)';
+    }
+    if (code.includes('permission-denied') || msg.includes('missing or insufficient permissions')) {
+      return 'Sem permissão no Firestore (verifique Regras)';
+    }
+    if (code.includes('unauthenticated') || msg.includes('unauthenticated')) {
+      return 'Sessão expirada (faça login novamente)';
+    }
+    if (code.includes('unavailable') || code.includes('deadline-exceeded') || msg.includes('network') || msg.includes('offline')) {
+      return 'Conexão instável (salvo localmente)';
+    }
+    if (code.includes('invalid-argument') || msg.includes('exceeds the maximum allowed size') || msg.includes('longer than')) {
+      return 'Funil muito grande (>1MB) — salvo localmente';
+    }
+    return 'Erro na nuvem (' + (code || 'falha') + ') — salvo localmente';
+  },
+
   async syncQuizzesFromCloud() {
     if (!this.firestore || !this.firebaseUser) return;
     this.isCloudSyncing = true;
@@ -5663,12 +5721,30 @@ const App = {
 
       if (!snapshot.empty) {
         const cloudQuizzes = [];
-        snapshot.forEach(doc => {
+        for (const doc of snapshot.docs) {
           const data = doc.data();
           if (data && data.id) {
+            // Reconstroi rawHtml caso tenha sido salvo fatiado em chunks (>850KB)
+            if (data._rawHtmlChunked && data._rawHtmlChunkCount > 0) {
+              try {
+                const chunksSnap = await doc.ref.collection('html_chunks').get();
+                const parts = [];
+                chunksSnap.forEach(cDoc => {
+                  const cData = cDoc.data();
+                  if (cData && typeof cData.index === 'number') {
+                    parts[cData.index] = cData.data || '';
+                  }
+                });
+                if (parts.length > 0) {
+                  data.rawHtml = parts.join('');
+                }
+              } catch (chunkErr) {
+                console.warn('[QuizForge Cloud] Falha ao carregar chunks do funil ' + data.id + ':', chunkErr);
+              }
+            }
             cloudQuizzes.push(data);
           }
-        });
+        }
 
         if (cloudQuizzes.length > 0) {
           // Normaliza os quizzes baixados da nuvem
@@ -5681,13 +5757,15 @@ const App = {
             }
           });
 
-          // Se tiver quizzes locais que ainda não estão na nuvem, faz upload para não perder nada
+          // Se tiver quizzes locais que ainda não estão na nuvem, faz upload individualmente para não travar os demais
           const cloudIds = new Set(cloudQuizzes.map(q => q.id));
           const localOnly = (this.quizzes || []).filter(q => !cloudIds.has(q.id) && q.id !== 'sample_quiz_vendas');
 
           if (localOnly.length > 0) {
             for (const localQuiz of localOnly) {
-              await this.cloudSaveQuiz(localQuiz, false);
+              try {
+                await this.cloudSaveQuiz(localQuiz, false);
+              } catch (e) {}
               cloudQuizzes.unshift(localQuiz);
             }
           }
@@ -5696,7 +5774,11 @@ const App = {
           cloudQuizzes.sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0));
 
           this.quizzes = cloudQuizzes;
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(this.quizzes));
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(this.quizzes));
+          } catch (lsErr) {
+            console.warn('[QuizForge Cloud] localStorage cheio ao cachear nuvem:', lsErr);
+          }
 
           // Atualiza visualização ativa
           if (this.currentQuiz) {
@@ -5720,41 +5802,106 @@ const App = {
       this.showSaveBadge(true);
     } catch (err) {
       console.error('[QuizForge Cloud] Erro ao sincronizar com a nuvem:', err);
-      this.showSaveBadge(false, 'Salvo localmente (verifique regras do Firestore)');
+      this.showSaveBadge(false, this.formatCloudError(err), true);
     } finally {
       this.isCloudSyncing = false;
+    }
+  },
+
+  async _writeQuizDocumentToFirestore(quizRef, cleanQuiz) {
+    const CHUNK_SIZE = 450000; // ~450KB por chunk (limite do Firestore é 1MB)
+    const serialized = JSON.stringify(cleanQuiz);
+    const totalBytes = this.getUtf8ByteSize(serialized);
+
+    if (totalBytes > 850000 && typeof cleanQuiz.rawHtml === 'string' && cleanQuiz.rawHtml.length > 0) {
+      const fullHtml = cleanQuiz.rawHtml;
+      const chunks = [];
+      for (let i = 0; i < fullHtml.length; i += CHUNK_SIZE) {
+        chunks.push(fullHtml.slice(i, i + CHUNK_SIZE));
+      }
+
+      // Salva cada pedaço na subcoleção html_chunks
+      for (let i = 0; i < chunks.length; i++) {
+        await quizRef.collection('html_chunks').doc('chunk_' + i).set({
+          index: i,
+          data: chunks[i],
+          updatedAt: cleanQuiz.updatedAt
+        });
+      }
+
+      const mainDoc = {
+        ...cleanQuiz,
+        rawHtml: '',
+        _rawHtmlChunked: true,
+        _rawHtmlChunkCount: chunks.length
+      };
+      await quizRef.set(mainDoc, { merge: true });
+    } else {
+      cleanQuiz._rawHtmlChunked = false;
+      cleanQuiz._rawHtmlChunkCount = 0;
+      await quizRef.set(cleanQuiz, { merge: true });
     }
   },
 
   async cloudSaveQuiz(quiz, updateBadge = true) {
     if (!this.firestore || !this.firebaseUser || !quiz || !quiz.id) return;
     if (updateBadge) this.showSavingBadge();
-    try {
-      quiz.updatedAt = new Date().toISOString();
-      const cleanQuiz = JSON.parse(JSON.stringify(quiz));
-      await this.firestore
-        .collection('users')
-        .doc(this.firebaseUser.uid)
-        .collection('quizzes')
-        .doc(quiz.id)
-        .set(cleanQuiz, { merge: true });
 
+    quiz.updatedAt = new Date().toISOString();
+    const cleanQuiz = JSON.parse(JSON.stringify(quiz));
+    const quizRef = this.firestore
+      .collection('users')
+      .doc(this.firebaseUser.uid)
+      .collection('quizzes')
+      .doc(quiz.id);
+
+    try {
+      await this._writeQuizDocumentToFirestore(quizRef, cleanQuiz);
       if (updateBadge) this.showSaveBadge(true);
-    } catch (err) {
-      console.error('[QuizForge Cloud] Erro ao salvar quiz na nuvem:', err);
-      if (updateBadge) this.showSaveBadge(false, 'Salvo localmente (verifique permissão)');
+    } catch (firstErr) {
+      const code = (firstErr && firstErr.code) ? String(firstErr.code).toLowerCase() : '';
+      const shouldRetry = !code || code.includes('unauthenticated') || code.includes('permission-denied') || code.includes('unavailable') || code.includes('deadline-exceeded') || code.includes('aborted');
+
+      if (shouldRetry && this.firebaseUser && typeof this.firebaseUser.getIdToken === 'function') {
+        try {
+          console.warn('[QuizForge Cloud] Primeira tentativa falhou (' + (code || firstErr.message) + '). Renovando token e tentando novamente...');
+          await this.firebaseUser.getIdToken(true);
+          await new Promise(resolve => setTimeout(resolve, 1000));
+          await this._writeQuizDocumentToFirestore(quizRef, cleanQuiz);
+          if (updateBadge) this.showSaveBadge(true);
+          return;
+        } catch (retryErr) {
+          console.error('[QuizForge Cloud] Erro definitivo ao salvar quiz na nuvem após retry:', retryErr);
+          if (updateBadge) this.showSaveBadge(false, this.formatCloudError(retryErr), true);
+          return;
+        }
+      }
+
+      console.error('[QuizForge Cloud] Erro ao salvar quiz na nuvem:', firstErr);
+      if (updateBadge) this.showSaveBadge(false, this.formatCloudError(firstErr), true);
     }
   },
 
   async cloudDeleteQuiz(quizId) {
     if (!this.firestore || !this.firebaseUser || !quizId) return;
     try {
-      await this.firestore
+      const quizRef = this.firestore
         .collection('users')
         .doc(this.firebaseUser.uid)
         .collection('quizzes')
-        .doc(quizId)
-        .delete();
+        .doc(quizId);
+
+      // Remove chunks associados se existirem
+      try {
+        const chunksSnap = await quizRef.collection('html_chunks').get();
+        if (!chunksSnap.empty) {
+          for (const cDoc of chunksSnap.docs) {
+            await cDoc.ref.delete();
+          }
+        }
+      } catch (chunkDelErr) {}
+
+      await quizRef.delete();
       console.log('[QuizForge Cloud] Quiz excluído da nuvem:', quizId);
     } catch (err) {
       console.error('[QuizForge Cloud] Erro ao deletar quiz da nuvem:', err);
@@ -6935,8 +7082,9 @@ const App = {
 
     try {
       localStorage.setItem('qf_recovery_stages_v2', JSON.stringify(this.recoveryStages));
-      if (this.currentUser && this.firestore) {
-        this.firestore.collection('users').doc(this.currentUser.uid).collection('settings').doc('recovery').set({
+      const activeUser = this.firebaseUser || this.currentUser;
+      if (activeUser && this.firestore) {
+        this.firestore.collection('users').doc(activeUser.uid).collection('settings').doc('recovery').set({
           stages: this.recoveryStages,
           updatedAt: firebase.firestore.FieldValue.serverTimestamp()
         }, { merge: true }).catch(err => console.warn('Erro ao salvar stages no Firestore:', err));
