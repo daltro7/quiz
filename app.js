@@ -3954,7 +3954,6 @@ const App = {
     const opt = qBlock.options[optIdx];
     this.preview.userAnswers[step.id] = optIdx;
     this.preview.hasAnswered = true; // Interação registrada: revela a barra de progresso
-    this.preloadVideos(steps); // Pré-carrega vídeos de etapas subsequentes em segundo plano
 
     // Se a opção permite digitação pelo lead, abre o campo de texto sem avançar de imediato
     if (opt.allowCustomText) {
@@ -4306,28 +4305,16 @@ const App = {
 
   preloadVideos(steps) {
     if (!steps || !Array.isArray(steps)) return;
-    let cacheContainer = document.getElementById('qf-editor-preload-cache');
-    if (!cacheContainer) {
-      cacheContainer = document.createElement('div');
-      cacheContainer.id = 'qf-editor-preload-cache';
-      cacheContainer.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;opacity:0.01;pointer-events:none;left:-9999px;top:-9999px;';
-      document.body.appendChild(cacheContainer);
-    }
-    const preloaded = new Set();
+    if (!this._editorPreloadedVideos) this._editorPreloadedVideos = new Set();
     steps.forEach(step => {
       (step.blocks || []).forEach(b => {
-        if (b.type === 'video' && b.youtubeUrl && b.preload !== false) {
+        if (b && b.type === 'video' && b.youtubeUrl && b.preload !== false) {
           const vid = (typeof QuizTemplateEngine !== 'undefined') ? QuizTemplateEngine.extractYouTubeId(b.youtubeUrl) : null;
-          if (vid && !preloaded.has(vid)) {
-            preloaded.add(vid);
+          if (vid && !this._editorPreloadedVideos.has(vid)) {
+            this._editorPreloadedVideos.add(vid);
             const img = new Image();
+            img.decoding = 'async';
             img.src = 'https://img.youtube.com/vi/' + vid + '/hqdefault.jpg';
-            const frame = document.createElement('iframe');
-            frame.src = 'https://www.youtube-nocookie.com/embed/' + vid + '?preload=auto&controls=0&mute=1';
-            frame.setAttribute('loading', 'eager');
-            frame.setAttribute('tabindex', '-1');
-            frame.setAttribute('aria-hidden', 'true');
-            cacheContainer.appendChild(frame);
           }
         }
       });

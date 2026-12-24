@@ -1,5 +1,5 @@
 // Service Worker para QuizForge Métricas PWA
-const CACHE_NAME = 'qf-metrics-v7';
+const CACHE_NAME = 'qf-metrics-v8';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
