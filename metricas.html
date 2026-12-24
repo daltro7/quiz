@@ -336,6 +336,10 @@
 
     <!-- CONTEÚDO DA ABA: FUNIL DETALHADO -->
     <div id="tab-content-funnel" class="space-y-3 hidden">
+      <!-- Filtro e Funil por Trilha (Ramificação) — Sempre visível no topo quando configurado -->
+      <div id="pwa-branch-filter-container"></div>
+      <div id="pwa-branch-funnel-container"></div>
+
       <div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-4">
         <h3 class="text-xs font-bold text-slate-300 uppercase tracking-wider mb-3 flex items-center justify-between">
           <span>Retenção por Etapa</span>
@@ -346,10 +350,6 @@
           <!-- Renderizado dinamicamente via JS -->
         </div>
       </div>
-
-      <!-- Filtro e Funil por Trilha (Ramificação) -->
-      <div id="pwa-branch-filter-container"></div>
-      <div id="pwa-branch-funnel-container"></div>
 
       <!-- Retenção do Vídeo (VSL • Firebase) -->
       <div id="pwa-vsl-retention-container"></div>
@@ -651,7 +651,7 @@
     // Registro do Service Worker PWA
     let deferredPrompt = null;
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js?v=6').catch(err => console.log('SW fail:', err));
+      navigator.serviceWorker.register('./sw.js?v=7').catch(err => console.log('SW fail:', err));
     }
 
     window.addEventListener('beforeinstallprompt', (e) => {
@@ -2146,6 +2146,7 @@
                 label: qTitle + ' → ' + optLabel,
                 fromStepIndex: sIdx,
                 optionIndex: optIdx,
+                branchMode: opt.branchMode === 'immediate' ? 'immediate' : 'deferred',
                 targetStepIndex: targetIdx,
                 targetTitle: targetTitle
               });
@@ -2155,10 +2156,20 @@
       });
     });
 
-    // Calcula quais etapas pertencem a cada trilha (etapas compartilhadas antes da ramificação + etapas daquela trilha)
+    const explicitBranchPointIdx = steps.findIndex(s => s && s.isBranchPoint === true);
+    const firstFinalIdx = steps.findIndex(s => s && s.isFinalStep === true);
+
     branches.forEach(br => {
       const trail = [];
-      for (let i = 0; i <= br.fromStepIndex; i++) {
+      let splitEndIdx = br.fromStepIndex;
+      if (br.branchMode !== 'immediate') {
+        if (explicitBranchPointIdx >= br.fromStepIndex) {
+          splitEndIdx = explicitBranchPointIdx;
+        } else if (firstFinalIdx > br.fromStepIndex) {
+          splitEndIdx = firstFinalIdx - 1;
+        }
+      }
+      for (let i = 0; i <= splitEndIdx; i++) {
         trail.push(i);
       }
       let cur = br.targetStepIndex;
@@ -2262,7 +2273,39 @@
         const container = document.getElementById('pwa-vsl-retention-container');
         if (!container) return;
 
+        // Renderiza imediatamente o seletor de trilhas no topo (mesmo antes de chegar dados do Firebase)
+        const activeQuizPre = (this.quizzes || []).find(q => q.id === this.selectedQuizId) || null;
+        const branchesPre = this.getQuizBranches(activeQuizPre);
+        if (!this.pwaBranchFilter) this.pwaBranchFilter = 'all';
+        if (this.pwaBranchFilter !== 'all' && !branchesPre.some(b => b.branchKey === this.pwaBranchFilter)) {
+          this.pwaBranchFilter = 'all';
+        }
+        const filterBoxPre = document.getElementById('pwa-branch-filter-container');
+        const funnelBoxPre = document.getElementById('pwa-branch-funnel-container');
+        if (filterBoxPre) {
+          if (branchesPre.length > 0) {
+            filterBoxPre.innerHTML = `
+              <div class="bg-slate-900/90 border border-emerald-500/35 rounded-2xl p-3 space-y-2">
+                <label class="text-[11px] font-extrabold text-emerald-300 flex items-center gap-1.5">
+                  <span>🔀</span> Filtrar por Trilha (${branchesPre.length} configuradas):
+                </label>
+                <select onchange="app.setPwaBranchFilter(this.value)" class="w-full bg-slate-950 border border-slate-700 px-2.5 py-2 rounded-xl text-xs font-bold text-white">
+                  <option value="all" ${this.pwaBranchFilter === 'all' ? 'selected' : ''}>🌐 Todas as trilhas (Visão somada)</option>
+                  ${branchesPre.map(b => `<option value="${this.escape(b.branchKey)}" ${this.pwaBranchFilter === b.branchKey ? 'selected' : ''}>🔀 ${this.escape(b.label)}</option>`).join('')}
+                </select>
+              </div>
+            `;
+          } else {
+            filterBoxPre.innerHTML = '';
+            if (funnelBoxPre) funnelBoxPre.innerHTML = '';
+          }
+        }
+
         if (!this.firestore || !this.currentUser || !this.selectedQuizId || this.selectedQuizId === 'demo') {
+          if (funnelBoxPre) {
+            const selB = this.pwaBranchFilter !== 'all' ? branchesPre.find(b => b.branchKey === this.pwaBranchFilter) : null;
+            funnelBoxPre.innerHTML = selB ? this.buildBranchFunnelHtml(selB, [], activeQuizPre) : '';
+          }
           container.innerHTML = '';
           return;
         }

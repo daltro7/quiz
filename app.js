@@ -1035,13 +1035,22 @@ const App = {
           </div>
         </div>
 
-        <!-- Marcação de Etapa Final (para trilhas alternativas) + Memória de Retorno -->
-        <div class="mb-3 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border ${step.isFinalStep ? 'bg-amber-500/10 border-amber-500/40' : 'bg-slate-950/50 border-slate-800/80'}">
-          <label class="flex items-center gap-2 cursor-pointer select-none">
-            <input type="checkbox" ${step.isFinalStep ? 'checked' : ''} onchange="App.toggleStepIsFinal(${stepIdx}, this.checked)" class="rounded bg-slate-900 border-slate-600 text-amber-500 focus:ring-0 cursor-pointer">
-            <span class="text-xs font-bold ${step.isFinalStep ? 'text-amber-300' : 'text-slate-300'}">🏁 Etapa final (encerra a trilha aqui)</span>
-          </label>
-          ${step.isFinalStep ? '<span class="text-[10px] font-extrabold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">Fim de trilha • Duplicável</span>' : '<span class="text-[10px] text-slate-500">Use em etapas finais alternativas</span>'}
+        <!-- Marcação de Etapa Final e Ponto de Bifurcação -->
+        <div class="mb-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border ${step.isFinalStep ? 'bg-amber-500/10 border-amber-500/40' : 'bg-slate-950/50 border-slate-800/80'}">
+            <label class="flex items-center gap-2 cursor-pointer select-none">
+              <input type="checkbox" ${step.isFinalStep ? 'checked' : ''} onchange="App.toggleStepIsFinal(${stepIdx}, this.checked)" class="rounded bg-slate-900 border-slate-600 text-amber-500 focus:ring-0 cursor-pointer">
+              <span class="text-xs font-bold ${step.isFinalStep ? 'text-amber-300' : 'text-slate-300'}">🏁 Etapa final</span>
+            </label>
+            ${step.isFinalStep ? '<span class="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">Fim</span>' : ''}
+          </div>
+          <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border ${step.isBranchPoint ? 'bg-indigo-500/15 border-indigo-500/50' : 'bg-slate-950/50 border-slate-800/80'}" title="Ao sair desta etapa (ex: tela de análise/carregamento), o quiz envia a pessoa para a etapa final guardada pela resposta qualificativa.">
+            <label class="flex items-center gap-2 cursor-pointer select-none">
+              <input type="checkbox" ${step.isBranchPoint ? 'checked' : ''} onchange="App.toggleStepIsBranchPoint(${stepIdx}, this.checked)" class="rounded bg-slate-900 border-slate-600 text-indigo-500 focus:ring-0 cursor-pointer">
+              <span class="text-xs font-bold ${step.isBranchPoint ? 'text-indigo-300' : 'text-slate-300'}">🔀 Ponto de bifurcação</span>
+            </label>
+            ${step.isBranchPoint ? '<span class="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-200 border border-indigo-400/30">Desvia ao sair</span>' : ''}
+          </div>
         </div>
 
         <!-- Memória de Retorno (Checkpoint da Etapa) -->
@@ -1686,8 +1695,8 @@ const App = {
 
                 <!-- Regra de Destino (Ramificação por Resposta) -->
                 <div class="ml-11 pl-2.5 py-1.5 bg-slate-950/50 rounded-lg border-l-2 ${(opt.targetStepId || (opt.targetStepIndex !== undefined && opt.targetStepIndex !== '')) ? 'border-emerald-500' : 'border-slate-700'} flex flex-wrap items-center gap-2">
-                  <span class="text-[10px] font-bold ${(opt.targetStepId || (opt.targetStepIndex !== undefined && opt.targetStepIndex !== '')) ? 'text-emerald-300' : 'text-slate-400'}">↳ Ao escolher esta opção, ir para a etapa:</span>
-                  <select onchange="App.setOptionTargetStep(${stepIdx}, ${bIdx}, ${optIdx}, this.value)" class="flex-1 min-w-[190px] bg-slate-900 border border-slate-700 px-2 py-1 rounded text-[11px] text-white font-semibold">
+                  <span class="text-[10px] font-bold ${(opt.targetStepId || (opt.targetStepIndex !== undefined && opt.targetStepIndex !== '')) ? 'text-emerald-300' : 'text-slate-400'}">↳ Destino desta opção:</span>
+                  <select onchange="App.setOptionTargetStep(${stepIdx}, ${bIdx}, ${optIdx}, this.value)" class="flex-1 min-w-[175px] bg-slate-900 border border-slate-700 px-2 py-1 rounded text-[11px] text-white font-semibold">
                     <option value="">Próxima etapa (padrão)</option>
                     ${(this.currentQuiz.steps || []).map((st, sIdx) => {
                       if (sIdx === stepIdx) return '';
@@ -1698,6 +1707,12 @@ const App = {
                       return '<option value="' + this.escape(st.id) + '"' + (isSel ? ' selected' : '') + '>' + this.escape(stLabel) + '</option>';
                     }).join('')}
                   </select>
+                  ${(opt.targetStepId || (opt.targetStepIndex !== undefined && opt.targetStepIndex !== '')) ? `
+                    <select onchange="App.setOptionBranchMode(${stepIdx}, ${bIdx}, ${optIdx}, this.value)" class="bg-slate-900 border border-emerald-500/40 px-2 py-1 rounded text-[10px] text-emerald-300 font-bold" title="Define se a pessoa segue o funil até o ponto de bifurcação ou pula imediatamente">
+                      <option value="deferred" ${(opt.branchMode || 'deferred') !== 'immediate' ? 'selected' : ''}>🔀 Guardar e bifurcar no fim</option>
+                      <option value="immediate" ${opt.branchMode === 'immediate' ? 'selected' : ''}>⚡ Ir agora (pular direto)</option>
+                    </select>
+                  ` : ''}
                 </div>
               </div>
             `).join('')}
@@ -2491,6 +2506,25 @@ const App = {
     this.refreshPreview(stepIdx);
   },
 
+  toggleStepIsBranchPoint(stepIdx, enabled) {
+    if (!this.currentQuiz || !this.currentQuiz.steps[stepIdx]) return;
+    this.currentQuiz.steps[stepIdx].isBranchPoint = !!enabled;
+    this.currentQuiz.updatedAt = new Date().toISOString();
+    this.saveQuizzesToStorage();
+    this.renderSteps();
+    this.refreshPreview(stepIdx);
+  },
+
+  setOptionBranchMode(stepIdx, bIdx, optIdx, mode) {
+    if (!this.currentQuiz || !this.currentQuiz.steps[stepIdx]) return;
+    const block = this.currentQuiz.steps[stepIdx].blocks[bIdx];
+    if (!block || !block.options || !block.options[optIdx]) return;
+    block.options[optIdx].branchMode = (mode === 'immediate') ? 'immediate' : 'deferred';
+    this.currentQuiz.updatedAt = new Date().toISOString();
+    this.saveQuizzesToStorage();
+    this.renderSteps();
+  },
+
   resolveOptionTargetIndex(opt, steps) {
     if (!opt || !Array.isArray(steps)) return -1;
     if (opt.targetStepId) {
@@ -2512,10 +2546,12 @@ const App = {
     if (!targetStepId) {
       opt.targetStepId = '';
       opt.targetStepIndex = '';
+      opt.branchMode = '';
     } else {
       const targetIdx = (this.currentQuiz.steps || []).findIndex(s => s && s.id === targetStepId);
       opt.targetStepId = targetStepId;
       opt.targetStepIndex = targetIdx >= 0 ? targetIdx : '';
+      if (!opt.branchMode) opt.branchMode = 'deferred';
     }
     this.currentQuiz.updatedAt = new Date().toISOString();
     this.saveQuizzesToStorage();
@@ -3796,7 +3832,12 @@ const App = {
     const contentEl = document.getElementById('preview-step-content');
     const cardEl = document.getElementById('preview-quiz-card');
     if (contentEl && currentStep) {
-      contentEl.innerHTML = QuizTemplateEngine.renderStepContentHtml(currentStep, this.preview, true);
+      const previewStateWithSteps = Object.assign({}, this.preview, { steps: steps });
+      const renderedPreviewHtml = QuizTemplateEngine.renderStepContentHtml(currentStep, previewStateWithSteps, true);
+      const previewMemNote = currentStep.returnMemoryEnabled
+        ? '<div style="margin-top:10px;padding:7px 10px;border-radius:10px;background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.25);font-size:10px;color:#6ee7b7;text-align:center;">💾 Preview do editor: recarregar aqui reinicia o editor. A Memória de Retorno atua no HTML exportado.</div>'
+        : '';
+      contentEl.innerHTML = renderedPreviewHtml + previewMemNote;
 
       this.clearPreviewTimers();
       if (!this.preview.stepTimers) this.preview.stepTimers = [];
@@ -3936,13 +3977,21 @@ const App = {
 
     const resolvedTarget = this.resolveOptionTargetIndex(opt, steps);
     if (resolvedTarget >= 0) {
-      if (!Array.isArray(this.preview.stepHistory)) this.preview.stepHistory = [];
-      this.preview.stepHistory.push(this.preview.currentStepIndex);
-      setTimeout(() => {
-        this.preview.currentStepIndex = resolvedTarget;
-        this.refreshPreview();
-      }, 250);
-      return;
+      const targetStepObj = steps[resolvedTarget];
+      this.preview.pendingBranch = {
+        targetStepId: targetStepObj ? targetStepObj.id : '',
+        targetStepIndex: resolvedTarget
+      };
+      if (opt.branchMode === 'immediate') {
+        if (!Array.isArray(this.preview.stepHistory)) this.preview.stepHistory = [];
+        this.preview.stepHistory.push(this.preview.currentStepIndex);
+        setTimeout(() => {
+          this.preview.currentStepIndex = resolvedTarget;
+          this.refreshPreview();
+        }, 250);
+        return;
+      }
+      // Modo deferred (padrão): guarda a decisão e segue o funil normalmente até o ponto de bifurcação!
     }
 
     const hasDelay = (step.blocks || []).some(b => b.type === 'delay_button');
@@ -3976,13 +4025,20 @@ const App = {
 
     const resolvedTarget = this.resolveOptionTargetIndex(opt, steps);
     if (resolvedTarget >= 0) {
-      if (!Array.isArray(this.preview.stepHistory)) this.preview.stepHistory = [];
-      this.preview.stepHistory.push(this.preview.currentStepIndex);
-      setTimeout(() => {
-        this.preview.currentStepIndex = resolvedTarget;
-        this.refreshPreview();
-      }, 250);
-      return;
+      const targetStepObj = steps[resolvedTarget];
+      this.preview.pendingBranch = {
+        targetStepId: targetStepObj ? targetStepObj.id : '',
+        targetStepIndex: resolvedTarget
+      };
+      if (opt.branchMode === 'immediate') {
+        if (!Array.isArray(this.preview.stepHistory)) this.preview.stepHistory = [];
+        this.preview.stepHistory.push(this.preview.currentStepIndex);
+        setTimeout(() => {
+          this.preview.currentStepIndex = resolvedTarget;
+          this.refreshPreview();
+        }, 250);
+        return;
+      }
     }
 
     const hasDelay = (step.blocks || []).some(b => b.type === 'delay_button');
@@ -3999,10 +4055,29 @@ const App = {
     const curStep = steps[this.preview.currentStepIndex];
     // Se a etapa atual é uma etapa final de trilha, não avança para etapas finais de outras trilhas
     if (curStep && curStep.isFinalStep === true) return;
-    if (this.preview.currentStepIndex + 1 < steps.length) {
+
+    const nextLinearIdx = this.preview.currentStepIndex + 1;
+    const nextLinearStep = steps[nextLinearIdx];
+    const shouldBranchNow = !!(this.preview.pendingBranch && (
+      (curStep && curStep.isBranchPoint === true) ||
+      (nextLinearStep && nextLinearStep.isFinalStep === true)
+    ));
+
+    if (shouldBranchNow) {
+      const targetIdx = this.resolveOptionTargetIndex(this.preview.pendingBranch, steps);
+      if (targetIdx >= 0) {
+        if (!Array.isArray(this.preview.stepHistory)) this.preview.stepHistory = [];
+        this.preview.stepHistory.push(this.preview.currentStepIndex);
+        this.preview.currentStepIndex = targetIdx;
+        this.refreshPreview();
+        return;
+      }
+    }
+
+    if (nextLinearIdx < steps.length) {
       if (!Array.isArray(this.preview.stepHistory)) this.preview.stepHistory = [];
       this.preview.stepHistory.push(this.preview.currentStepIndex);
-      this.preview.currentStepIndex++;
+      this.preview.currentStepIndex = nextLinearIdx;
       this.refreshPreview();
     }
   },
@@ -5092,31 +5167,39 @@ const App = {
       `;
     }
 
-    // SEÇÃO DE RAMIFICAÇÃO (FILTRO POR TRILHA) + RETENÇÃO DE VÍDEO (VSL • FIREBASE)
+    // SEÇÃO DE RAMIFICAÇÃO (FILTRO POR TRILHA) — Renderizado no topo logo abaixo do filtro de período, mesmo zerado!
     const quizBranches = this.getQuizBranches(this.currentQuiz);
     if (!this.analyticsBranchFilter) this.analyticsBranchFilter = 'all';
     if (this.analyticsBranchFilter !== 'all' && !quizBranches.some(b => b.branchKey === this.analyticsBranchFilter)) {
       this.analyticsBranchFilter = 'all';
     }
 
-    const branchFilterBarHtml = quizBranches.length > 0 ? `
-      <div class="mt-6 mb-4 bg-slate-900/90 border border-emerald-500/35 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div class="flex items-center gap-2">
-          <span class="w-7 h-7 rounded-lg bg-emerald-500/20 text-emerald-300 flex items-center justify-center text-sm shrink-0">🔀</span>
-          <div>
-            <div class="text-xs font-extrabold text-white">Filtrar Retenção e Funil por Trilha (Ramificação)</div>
-            <div class="text-[10px] text-slate-400">Compare todas as trilhas somadas ou isole os números e o vídeo de uma trilha específica.</div>
+    const topBranchSlot = document.getElementById('pc-branch-filter-top-slot');
+    const topBranchFunnel = document.getElementById('pc-branch-funnel-panel');
+    if (topBranchSlot) {
+      if (quizBranches.length > 0) {
+        topBranchSlot.innerHTML = `
+          <div class="bg-slate-900/95 border border-emerald-500/40 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-md">
+            <div class="flex items-center gap-2.5">
+              <span class="w-8 h-8 rounded-xl bg-emerald-500/20 text-emerald-300 flex items-center justify-center text-base shrink-0">🔀</span>
+              <div>
+                <div class="text-xs font-extrabold text-white">Filtrar Retenção e Funil por Trilha (${quizBranches.length} trilhas configuradas)</div>
+                <div class="text-[10px] text-slate-400">Veja todas as trilhas somadas ou selecione uma trilha para isolar funil, vídeo, pitch e checkout.</div>
+              </div>
+            </div>
+            <select id="pc-branch-filter-select" onchange="App.setAnalyticsBranchFilter(this.value)" class="bg-slate-950 border border-emerald-500/40 px-3 py-2 rounded-xl text-xs font-bold text-white min-w-[240px]">
+              <option value="all" ${this.analyticsBranchFilter === 'all' ? 'selected' : ''}>🌐 Todas as trilhas (Visão somada)</option>
+              ${quizBranches.map(b => `<option value="${this.escape(b.branchKey)}" ${this.analyticsBranchFilter === b.branchKey ? 'selected' : ''}>🔀 ${this.escape(b.label)}</option>`).join('')}
+            </select>
           </div>
-        </div>
-        <select id="pc-branch-filter-select" onchange="App.setAnalyticsBranchFilter(this.value)" class="bg-slate-950 border border-slate-700 px-3 py-2 rounded-xl text-xs font-bold text-white min-w-[230px]">
-          <option value="all" ${this.analyticsBranchFilter === 'all' ? 'selected' : ''}>🌐 Todas as trilhas (Visão somada)</option>
-          ${quizBranches.map(b => `<option value="${this.escape(b.branchKey)}" ${this.analyticsBranchFilter === b.branchKey ? 'selected' : ''}>🔀 ${this.escape(b.label)}</option>`).join('')}
-        </select>
-      </div>
-      <div id="pc-branch-funnel-panel" class="mb-4"></div>
-    ` : '';
+        `;
+      } else {
+        topBranchSlot.innerHTML = '';
+        if (topBranchFunnel) topBranchFunnel.innerHTML = '';
+      }
+    }
 
-    container.innerHTML += branchFilterBarHtml + `
+    container.innerHTML += `
       <div id="vsl-retention-panel" class="mt-6">
         <div class="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 text-center text-xs text-slate-400">
           <i class="ph ph-arrows-clockwise animate-spin mr-1"></i> Carregando retenção do vídeo no Firebase...
@@ -6128,6 +6211,7 @@ const App = {
                 label: qTitle + ' → ' + optLabel,
                 fromStepIndex: sIdx,
                 optionIndex: optIdx,
+                branchMode: opt.branchMode === 'immediate' ? 'immediate' : 'deferred',
                 targetStepIndex: targetIdx,
                 targetTitle: targetTitle
               });
@@ -6137,10 +6221,21 @@ const App = {
       });
     });
 
-    // Calcula quais etapas pertencem a cada trilha (etapas compartilhadas antes da ramificação + etapas daquela trilha)
+    const explicitBranchPointIdx = steps.findIndex(s => s && s.isBranchPoint === true);
+    const firstFinalIdx = steps.findIndex(s => s && s.isFinalStep === true);
+
+    // Calcula quais etapas pertencem a cada trilha (etapas compartilhadas até a bifurcação + etapas daquela trilha)
     branches.forEach(br => {
       const trail = [];
-      for (let i = 0; i <= br.fromStepIndex; i++) {
+      let splitEndIdx = br.fromStepIndex;
+      if (br.branchMode !== 'immediate') {
+        if (explicitBranchPointIdx >= br.fromStepIndex) {
+          splitEndIdx = explicitBranchPointIdx;
+        } else if (firstFinalIdx > br.fromStepIndex) {
+          splitEndIdx = firstFinalIdx - 1;
+        }
+      }
+      for (let i = 0; i <= splitEndIdx; i++) {
         trail.push(i);
       }
       let cur = br.targetStepIndex;
@@ -6245,6 +6340,15 @@ const App = {
     if (!panel || !this.currentQuiz) return;
 
     if (!this.firestore || !this.firebaseUser) {
+      const selectedBranchKey = this.analyticsBranchFilter || 'all';
+      const branches = this.getQuizBranches(this.currentQuiz);
+      const selectedBranchObj = selectedBranchKey !== 'all' ? branches.find(b => b.branchKey === selectedBranchKey) : null;
+      const branchPanel = document.getElementById('pc-branch-funnel-panel');
+      if (branchPanel) {
+        branchPanel.innerHTML = selectedBranchObj
+          ? this.buildBranchFunnelHtml(selectedBranchObj, [], this.currentQuiz, { isMobile: false })
+          : '';
+      }
       panel.innerHTML = `
         <div class="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 text-center text-xs text-slate-400">
           🔒 Conecte sua conta Firebase no topo para visualizar a retenção de vídeo (VSL) em tempo real.

@@ -5590,10 +5590,13 @@ const QuizTemplateEngine = {
         const targetIndex = this.resolveOptionTargetIndex(selectedOpt);
         if (targetIndex >= 0) {
           this.setActiveBranch(this.currentStepIndex, step, optIdx, selectedOpt, targetIndex);
-          if (!Array.isArray(this.stepHistory)) this.stepHistory = [];
-          this.stepHistory.push(this.currentStepIndex);
-          setTimeout(() => this.renderStep(targetIndex), 250);
-          return;
+          if (selectedOpt.branchMode === 'immediate') {
+            if (!Array.isArray(this.stepHistory)) this.stepHistory = [];
+            this.stepHistory.push(this.currentStepIndex);
+            setTimeout(() => this.renderStep(targetIndex), 250);
+            return;
+          }
+          // Modo padrão (deferred): guarda a decisão de ramificação e segue o funil normalmente até o ponto de bifurcação!
         }
 
         const hasDelay = (step.blocks || []).some(b => (parseInt(b.delaySeconds, 10) || 0) > 0);
@@ -5640,10 +5643,12 @@ const QuizTemplateEngine = {
         const targetIndex = this.resolveOptionTargetIndex(selectedOpt);
         if (targetIndex >= 0) {
           this.setActiveBranch(this.currentStepIndex, step, optIdx, selectedOpt, targetIndex);
-          if (!Array.isArray(this.stepHistory)) this.stepHistory = [];
-          this.stepHistory.push(this.currentStepIndex);
-          setTimeout(() => this.renderStep(targetIndex), 250);
-          return;
+          if (selectedOpt.branchMode === 'immediate') {
+            if (!Array.isArray(this.stepHistory)) this.stepHistory = [];
+            this.stepHistory.push(this.currentStepIndex);
+            setTimeout(() => this.renderStep(targetIndex), 250);
+            return;
+          }
         }
 
         const hasDelay = (step.blocks || []).some(b => (parseInt(b.delaySeconds, 10) || 0) > 0);
@@ -5776,13 +5781,34 @@ const QuizTemplateEngine = {
       },
 
       nextStep() {
-        const curStep = (this.config && this.config.steps) ? this.config.steps[this.currentStepIndex] : null;
+        const steps = (this.config && Array.isArray(this.config.steps)) ? this.config.steps : [];
+        const curStep = steps[this.currentStepIndex] || null;
         // Se a etapa atual é uma etapa final de trilha, nunca vaza para etapas finais de outras trilhas
         if (curStep && curStep.isFinalStep === true) return;
-        if (this.currentStepIndex + 1 < this.config.steps.length) {
+
+        const nextLinearIdx = this.currentStepIndex + 1;
+        const nextLinearStep = steps[nextLinearIdx] || null;
+
+        // Verifica se este é o ponto de bifurcação configurado (ou se está prestes a entrar nas etapas finais)
+        const shouldBranchNow = !!(this.activeBranch && (
+          (curStep && curStep.isBranchPoint === true) ||
+          (nextLinearStep && nextLinearStep.isFinalStep === true)
+        ));
+
+        if (shouldBranchNow) {
+          const branchTargetIdx = this.resolveOptionTargetIndex(this.activeBranch);
+          if (branchTargetIdx >= 0) {
+            if (!Array.isArray(this.stepHistory)) this.stepHistory = [];
+            this.stepHistory.push(this.currentStepIndex);
+            this.renderStep(branchTargetIdx);
+            return;
+          }
+        }
+
+        if (nextLinearIdx < steps.length) {
           if (!Array.isArray(this.stepHistory)) this.stepHistory = [];
           this.stepHistory.push(this.currentStepIndex);
-          this.renderStep(this.currentStepIndex + 1);
+          this.renderStep(nextLinearIdx);
         }
       },
 
