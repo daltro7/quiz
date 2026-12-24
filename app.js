@@ -1035,6 +1035,15 @@ const App = {
           </div>
         </div>
 
+        <!-- Marcação de Etapa Final (para trilhas alternativas) + Memória de Retorno -->
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border ${step.isFinalStep ? 'bg-amber-500/10 border-amber-500/40' : 'bg-slate-950/50 border-slate-800/80'}">
+          <label class="flex items-center gap-2 cursor-pointer select-none">
+            <input type="checkbox" ${step.isFinalStep ? 'checked' : ''} onchange="App.toggleStepIsFinal(${stepIdx}, this.checked)" class="rounded bg-slate-900 border-slate-600 text-amber-500 focus:ring-0 cursor-pointer">
+            <span class="text-xs font-bold ${step.isFinalStep ? 'text-amber-300' : 'text-slate-300'}">🏁 Etapa final (encerra a trilha aqui)</span>
+          </label>
+          ${step.isFinalStep ? '<span class="text-[10px] font-extrabold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">Fim de trilha • Duplicável</span>' : '<span class="text-[10px] text-slate-500">Use em etapas finais alternativas</span>'}
+        </div>
+
         <!-- Memória de Retorno (Checkpoint da Etapa) -->
         <div class="mb-4 p-3 rounded-xl border ${step.returnMemoryEnabled ? 'bg-emerald-500/10 border-emerald-500/40' : 'bg-slate-950/60 border-slate-800/90'} transition">
           <label class="flex items-start gap-2.5 cursor-pointer select-none">
@@ -1674,6 +1683,22 @@ const App = {
                     <span class="text-[10px] text-slate-400">Ao clicar, abre o campo para o lead digitar a resposta.</span>
                   </div>
                 ` : ''}
+
+                <!-- Regra de Destino (Ramificação por Resposta) -->
+                <div class="ml-11 pl-2.5 py-1.5 bg-slate-950/50 rounded-lg border-l-2 ${(opt.targetStepId || (opt.targetStepIndex !== undefined && opt.targetStepIndex !== '')) ? 'border-emerald-500' : 'border-slate-700'} flex flex-wrap items-center gap-2">
+                  <span class="text-[10px] font-bold ${(opt.targetStepId || (opt.targetStepIndex !== undefined && opt.targetStepIndex !== '')) ? 'text-emerald-300' : 'text-slate-400'}">↳ Ao escolher esta opção, ir para a etapa:</span>
+                  <select onchange="App.setOptionTargetStep(${stepIdx}, ${bIdx}, ${optIdx}, this.value)" class="flex-1 min-w-[190px] bg-slate-900 border border-slate-700 px-2 py-1 rounded text-[11px] text-white font-semibold">
+                    <option value="">Próxima etapa (padrão)</option>
+                    ${(this.currentQuiz.steps || []).map((st, sIdx) => {
+                      if (sIdx === stepIdx) return '';
+                      const selectedById = opt.targetStepId && opt.targetStepId === st.id;
+                      const selectedByIdx = !opt.targetStepId && opt.targetStepIndex !== undefined && opt.targetStepIndex !== '' && parseInt(opt.targetStepIndex, 10) === sIdx;
+                      const isSel = selectedById || selectedByIdx;
+                      const stLabel = 'Etapa ' + (sIdx + 1) + ' — ' + (st.title || ('Etapa ' + (sIdx + 1))) + (st.isFinalStep ? ' 🏁' : '');
+                      return '<option value="' + this.escape(st.id) + '"' + (isSel ? ' selected' : '') + '>' + this.escape(stLabel) + '</option>';
+                    }).join('')}
+                  </select>
+                </div>
               </div>
             `).join('')}
           </div>
@@ -2457,6 +2482,69 @@ const App = {
     this.showToast('Memória de retorno limpa neste navegador! Você pode testar o quiz do zero.', 'success');
   },
 
+  toggleStepIsFinal(stepIdx, enabled) {
+    if (!this.currentQuiz || !this.currentQuiz.steps[stepIdx]) return;
+    this.currentQuiz.steps[stepIdx].isFinalStep = !!enabled;
+    this.currentQuiz.updatedAt = new Date().toISOString();
+    this.saveQuizzesToStorage();
+    this.renderSteps();
+    this.refreshPreview(stepIdx);
+  },
+
+  resolveOptionTargetIndex(opt, steps) {
+    if (!opt || !Array.isArray(steps)) return -1;
+    if (opt.targetStepId) {
+      const idxById = steps.findIndex(s => s && s.id === opt.targetStepId);
+      if (idxById >= 0) return idxById;
+    }
+    if (opt.targetStepIndex !== undefined && opt.targetStepIndex !== '' && opt.targetStepIndex !== null) {
+      const parsed = parseInt(opt.targetStepIndex, 10);
+      if (!isNaN(parsed) && parsed >= 0 && parsed < steps.length) return parsed;
+    }
+    return -1;
+  },
+
+  setOptionTargetStep(stepIdx, bIdx, optIdx, targetStepId) {
+    if (!this.currentQuiz || !this.currentQuiz.steps[stepIdx]) return;
+    const block = this.currentQuiz.steps[stepIdx].blocks[bIdx];
+    if (!block || !block.options || !block.options[optIdx]) return;
+    const opt = block.options[optIdx];
+    if (!targetStepId) {
+      opt.targetStepId = '';
+      opt.targetStepIndex = '';
+    } else {
+      const targetIdx = (this.currentQuiz.steps || []).findIndex(s => s && s.id === targetStepId);
+      opt.targetStepId = targetStepId;
+      opt.targetStepIndex = targetIdx >= 0 ? targetIdx : '';
+    }
+    this.currentQuiz.updatedAt = new Date().toISOString();
+    this.saveQuizzesToStorage();
+    this.renderSteps();
+    this.refreshPreview(stepIdx);
+  },
+
+  syncAllOptionTargetIndices() {
+    if (!this.currentQuiz || !Array.isArray(this.currentQuiz.steps)) return;
+    const steps = this.currentQuiz.steps;
+    steps.forEach(st => {
+      (st.blocks || []).forEach(b => {
+        if (b && b.type === 'question' && Array.isArray(b.options)) {
+          b.options.forEach(opt => {
+            if (opt.targetStepId) {
+              const found = steps.findIndex(s => s && s.id === opt.targetStepId);
+              if (found >= 0) {
+                opt.targetStepIndex = found;
+              } else {
+                opt.targetStepId = '';
+                opt.targetStepIndex = '';
+              }
+            }
+          });
+        }
+      });
+    });
+  },
+
   moveStep(stepIdx, direction) {
     if (!this.currentQuiz) return;
     const steps = this.currentQuiz.steps;
@@ -2467,6 +2555,7 @@ const App = {
     steps[stepIdx] = steps[targetIdx];
     steps[targetIdx] = temp;
 
+    this.syncAllOptionTargetIndices();
     this.currentQuiz.updatedAt = new Date().toISOString();
     this.saveQuizzesToStorage();
     this.renderSteps();
@@ -2477,10 +2566,17 @@ const App = {
     if (!this.currentQuiz) return;
     const original = this.currentQuiz.steps[stepIdx];
     const copy = JSON.parse(JSON.stringify(original));
-    copy.id = 'step_' + Date.now();
+    const ts = Date.now();
+    copy.id = 'step_' + ts + '_' + Math.random().toString(36).slice(2, 6);
     copy.title = (original.title || 'Etapa') + ' (Cópia)';
+    if (Array.isArray(copy.blocks)) {
+      copy.blocks.forEach((b, i) => {
+        b.id = 'b_' + ts + '_' + i;
+      });
+    }
 
     this.currentQuiz.steps.splice(stepIdx + 1, 0, copy);
+    this.syncAllOptionTargetIndices();
     this.currentQuiz.updatedAt = new Date().toISOString();
     this.saveQuizzesToStorage();
     this.renderSteps();
@@ -2496,6 +2592,7 @@ const App = {
     if (!confirm('Deseja excluir esta etapa inteira?')) return;
 
     this.currentQuiz.steps.splice(stepIdx, 1);
+    this.syncAllOptionTargetIndices();
     this.currentQuiz.updatedAt = new Date().toISOString();
     this.saveQuizzesToStorage();
     this.renderSteps();
@@ -3837,10 +3934,12 @@ const App = {
 
     this.refreshPreview();
 
-    if (opt.targetStepIndex !== undefined && opt.targetStepIndex !== '') {
-      const targetIdx = parseInt(opt.targetStepIndex, 10);
+    const resolvedTarget = this.resolveOptionTargetIndex(opt, steps);
+    if (resolvedTarget >= 0) {
+      if (!Array.isArray(this.preview.stepHistory)) this.preview.stepHistory = [];
+      this.preview.stepHistory.push(this.preview.currentStepIndex);
       setTimeout(() => {
-        this.preview.currentStepIndex = targetIdx;
+        this.preview.currentStepIndex = resolvedTarget;
         this.refreshPreview();
       }, 250);
       return;
@@ -3875,10 +3974,12 @@ const App = {
       this.preview.totalScore += parseInt(opt.points, 10) || 0;
     }
 
-    if (opt.targetStepIndex !== undefined && opt.targetStepIndex !== '') {
-      const targetIdx = parseInt(opt.targetStepIndex, 10);
+    const resolvedTarget = this.resolveOptionTargetIndex(opt, steps);
+    if (resolvedTarget >= 0) {
+      if (!Array.isArray(this.preview.stepHistory)) this.preview.stepHistory = [];
+      this.preview.stepHistory.push(this.preview.currentStepIndex);
       setTimeout(() => {
-        this.preview.currentStepIndex = targetIdx;
+        this.preview.currentStepIndex = resolvedTarget;
         this.refreshPreview();
       }, 250);
       return;
@@ -3895,13 +3996,24 @@ const App = {
   previewNextStep() {
     if (!this.currentQuiz) return;
     const steps = this.currentQuiz.steps || [];
+    const curStep = steps[this.preview.currentStepIndex];
+    // Se a etapa atual é uma etapa final de trilha, não avança para etapas finais de outras trilhas
+    if (curStep && curStep.isFinalStep === true) return;
     if (this.preview.currentStepIndex + 1 < steps.length) {
+      if (!Array.isArray(this.preview.stepHistory)) this.preview.stepHistory = [];
+      this.preview.stepHistory.push(this.preview.currentStepIndex);
       this.preview.currentStepIndex++;
       this.refreshPreview();
     }
   },
 
   previewPrevStep() {
+    if (Array.isArray(this.preview.stepHistory) && this.preview.stepHistory.length > 0) {
+      const prevIdx = this.preview.stepHistory.pop();
+      this.preview.currentStepIndex = prevIdx;
+      this.refreshPreview();
+      return;
+    }
     if (this.preview.currentStepIndex > 0) {
       this.preview.currentStepIndex--;
       this.refreshPreview();
@@ -4980,8 +5092,31 @@ const App = {
       `;
     }
 
-    // SEÇÃO DE RETENÇÃO DE VÍDEO (VSL • FIREBASE) — Sempre visível em qualquer modo do funil!
-    container.innerHTML += `
+    // SEÇÃO DE RAMIFICAÇÃO (FILTRO POR TRILHA) + RETENÇÃO DE VÍDEO (VSL • FIREBASE)
+    const quizBranches = this.getQuizBranches(this.currentQuiz);
+    if (!this.analyticsBranchFilter) this.analyticsBranchFilter = 'all';
+    if (this.analyticsBranchFilter !== 'all' && !quizBranches.some(b => b.branchKey === this.analyticsBranchFilter)) {
+      this.analyticsBranchFilter = 'all';
+    }
+
+    const branchFilterBarHtml = quizBranches.length > 0 ? `
+      <div class="mt-6 mb-4 bg-slate-900/90 border border-emerald-500/35 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="flex items-center gap-2">
+          <span class="w-7 h-7 rounded-lg bg-emerald-500/20 text-emerald-300 flex items-center justify-center text-sm shrink-0">🔀</span>
+          <div>
+            <div class="text-xs font-extrabold text-white">Filtrar Retenção e Funil por Trilha (Ramificação)</div>
+            <div class="text-[10px] text-slate-400">Compare todas as trilhas somadas ou isole os números e o vídeo de uma trilha específica.</div>
+          </div>
+        </div>
+        <select id="pc-branch-filter-select" onchange="App.setAnalyticsBranchFilter(this.value)" class="bg-slate-950 border border-slate-700 px-3 py-2 rounded-xl text-xs font-bold text-white min-w-[230px]">
+          <option value="all" ${this.analyticsBranchFilter === 'all' ? 'selected' : ''}>🌐 Todas as trilhas (Visão somada)</option>
+          ${quizBranches.map(b => `<option value="${this.escape(b.branchKey)}" ${this.analyticsBranchFilter === b.branchKey ? 'selected' : ''}>🔀 ${this.escape(b.label)}</option>`).join('')}
+        </select>
+      </div>
+      <div id="pc-branch-funnel-panel" class="mb-4"></div>
+    ` : '';
+
+    container.innerHTML += branchFilterBarHtml + `
       <div id="vsl-retention-panel" class="mt-6">
         <div class="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 text-center text-xs text-slate-400">
           <i class="ph ph-arrows-clockwise animate-spin mr-1"></i> Carregando retenção do vídeo no Firebase...
@@ -5960,6 +6095,151 @@ const App = {
     return 'Erro na nuvem (' + (code || 'falha') + ') — salvo localmente';
   },
 
+  setAnalyticsBranchFilter(branchKey) {
+    this.analyticsBranchFilter = branchKey || 'all';
+    this.loadVslRetentionPanel(false);
+  },
+
+  getQuizBranches(quiz) {
+    if (!quiz || !Array.isArray(quiz.steps)) return [];
+    const steps = quiz.steps;
+    const branches = [];
+    const targetedSet = new Set();
+
+    steps.forEach((st, sIdx) => {
+      (st.blocks || []).forEach(b => {
+        if (b && b.type === 'question' && Array.isArray(b.options)) {
+          b.options.forEach((opt, optIdx) => {
+            let targetIdx = -1;
+            if (opt.targetStepId) {
+              targetIdx = steps.findIndex(s => s && s.id === opt.targetStepId);
+            }
+            if (targetIdx < 0 && opt.targetStepIndex !== undefined && opt.targetStepIndex !== '' && opt.targetStepIndex !== null) {
+              const parsed = parseInt(opt.targetStepIndex, 10);
+              if (!isNaN(parsed) && parsed >= 0 && parsed < steps.length) targetIdx = parsed;
+            }
+            if (targetIdx >= 0) {
+              targetedSet.add(targetIdx);
+              const qTitle = (st.title || ('Etapa ' + (sIdx + 1))).trim();
+              const optLabel = (opt.text || ('Opção ' + (optIdx + 1))).trim();
+              const targetTitle = (steps[targetIdx] && steps[targetIdx].title) ? steps[targetIdx].title : ('Etapa ' + (targetIdx + 1));
+              branches.push({
+                branchKey: String(st.id || ('s_' + sIdx)) + '::' + String(optIdx),
+                label: qTitle + ' → ' + optLabel,
+                fromStepIndex: sIdx,
+                optionIndex: optIdx,
+                targetStepIndex: targetIdx,
+                targetTitle: targetTitle
+              });
+            }
+          });
+        }
+      });
+    });
+
+    // Calcula quais etapas pertencem a cada trilha (etapas compartilhadas antes da ramificação + etapas daquela trilha)
+    branches.forEach(br => {
+      const trail = [];
+      for (let i = 0; i <= br.fromStepIndex; i++) {
+        trail.push(i);
+      }
+      let cur = br.targetStepIndex;
+      const seen = new Set(trail);
+      while (cur >= 0 && cur < steps.length && !seen.has(cur)) {
+        trail.push(cur);
+        seen.add(cur);
+        if (steps[cur] && steps[cur].isFinalStep === true) break;
+        const nextIdx = cur + 1;
+        // Se a próxima etapa for destino exclusivo de outra trilha, para aqui
+        if (targetedSet.has(nextIdx) && nextIdx !== br.targetStepIndex) break;
+        cur = nextIdx;
+      }
+      br.trailStepIndices = trail;
+    });
+
+    return branches;
+  },
+
+  buildBranchFunnelHtml(branch, branchDocs, quiz, opts = {}) {
+    const isMobile = !!opts.isMobile;
+    const steps = (quiz && Array.isArray(quiz.steps)) ? quiz.steps : [];
+    const totalEntries = branchDocs.length;
+    const checkouts = branchDocs.filter(d => d.checkoutClicked === true).length;
+    const plays = branchDocs.filter(d => d.played === true).length;
+    const checkoutRate = totalEntries > 0 ? ((checkouts / totalEntries) * 100).toFixed(1) : '0.0';
+    const playRate = totalEntries > 0 ? ((plays / totalEntries) * 100).toFixed(1) : '0.0';
+
+    const countVisited = (sIdx) => branchDocs.filter(d => {
+      const raw = String(d.visitedSteps || '');
+      if (!raw) return Number(d.stepIndex) === sIdx;
+      return raw.split(',').includes(String(sIdx));
+    }).length;
+
+    const trail = branch.trailStepIndices || [branch.fromStepIndex, branch.targetStepIndex];
+
+    const rowsHtml = trail.map((sIdx, pos) => {
+      const st = steps[sIdx] || { title: 'Etapa ' + (sIdx + 1) };
+      const views = countVisited(sIdx);
+      const pct = totalEntries > 0 ? ((views / totalEntries) * 100).toFixed(1) : '0.0';
+      const isShared = sIdx <= branch.fromStepIndex;
+      const isFinal = st.isFinalStep === true || pos === trail.length - 1;
+      const prevViews = pos > 0 ? countVisited(trail[pos - 1]) : views;
+      const diff = pos > 0 ? Math.max(0, prevViews - views) : 0;
+      const dropPct = pos > 0 && prevViews > 0 ? ((diff / prevViews) * 100).toFixed(1) : '0.0';
+
+      return `
+        <div class="bg-slate-950/70 border ${isFinal ? 'border-amber-500/40' : 'border-slate-800'} rounded-xl p-3 space-y-1.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="w-5 h-5 rounded-md ${isFinal ? 'bg-amber-500/20 text-amber-300' : 'bg-indigo-500/20 text-indigo-300'} font-extrabold text-[10px] flex items-center justify-center shrink-0">${sIdx + 1}</span>
+              <span class="text-xs font-bold text-white truncate">${(st.title || ('Etapa ' + (sIdx + 1))).replace(/</g, '&lt;')}</span>
+              ${isShared ? '<span class="text-[9px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-semibold">Compartilhada</span>' : ''}
+              ${isFinal ? '<span class="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold">🏁 Final da trilha</span>' : ''}
+            </div>
+            <div class="flex items-center gap-2 text-[11px] font-mono">
+              ${pos > 0 && diff > 0 ? `<span class="text-rose-400 text-[10px]">-${diff} (-${dropPct}%)</span>` : ''}
+              <span class="text-white font-bold">${views}</span>
+              <span class="text-emerald-400 font-black">${pct}%</span>
+            </div>
+          </div>
+          <div class="w-full h-2 bg-slate-900 rounded-full overflow-hidden border border-slate-800">
+            <div class="h-full rounded-full bg-gradient-to-r ${isFinal ? 'from-amber-500 to-emerald-400' : 'from-indigo-500 to-cyan-400'}" style="width: ${Math.max(views > 0 ? 2 : 0, parseFloat(pct))}%;"></div>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    return `
+      <div class="bg-slate-900/90 border border-indigo-500/35 rounded-2xl p-4 space-y-3 shadow-lg">
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-800">
+          <div>
+            <div class="text-xs font-black text-white flex items-center gap-1.5">
+              <span>🔀</span> Funil da Trilha: <span class="text-emerald-300">${branch.label.replace(/</g, '&lt;')}</span>
+            </div>
+            <p class="text-[10px] text-slate-400 mt-0.5">Contagem isolada somente das pessoas que percorreram esta trilha (incluindo etapas compartilhadas)</p>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-3 gap-2 text-center">
+          <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2">
+            <div class="text-[10px] text-slate-400 font-bold uppercase">Entradas</div>
+            <div class="text-sm font-black text-white mt-0.5">${totalEntries}</div>
+          </div>
+          <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2">
+            <div class="text-[10px] text-violet-400 font-bold uppercase">Plays Vídeo</div>
+            <div class="text-sm font-black text-violet-300 mt-0.5">${plays} <span class="text-[10px] text-slate-400">(${playRate}%)</span></div>
+          </div>
+          <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2">
+            <div class="text-[10px] text-sky-400 font-bold uppercase">Checkout</div>
+            <div class="text-sm font-black text-sky-300 mt-0.5">${checkouts} <span class="text-[10px] text-slate-400">(${checkoutRate}%)</span></div>
+          </div>
+        </div>
+
+        <div class="space-y-2">${rowsHtml}</div>
+      </div>
+    `;
+  },
+
   async loadVslRetentionPanel(forceRefresh = false) {
     const panel = document.getElementById('vsl-retention-panel');
     if (!panel || !this.currentQuiz) return;
@@ -5999,14 +6279,33 @@ const App = {
         this._vslRetentionCache[quizId] = { fetchedAt: Date.now(), docs: allDocs };
       }
 
-      const filtered = allDocs.filter(d => {
+      const dateFiltered = allDocs.filter(d => {
         if (!startDate || !endDate) return true;
         const dStr = String(d.date || '');
         if (!dStr) return true;
         return dStr >= startDate && dStr <= endDate;
       });
 
-      panel.innerHTML = this.buildVslRetentionHtml(filtered, { isMobile: false, refreshFn: 'App.loadVslRetentionPanel(true)' });
+      const selectedBranchKey = this.analyticsBranchFilter || 'all';
+      const branches = this.getQuizBranches(this.currentQuiz);
+      const selectedBranchObj = selectedBranchKey !== 'all' ? branches.find(b => b.branchKey === selectedBranchKey) : null;
+
+      const branchDocs = selectedBranchObj
+        ? dateFiltered.filter(d => String(d.branchKey || '') === selectedBranchObj.branchKey)
+        : dateFiltered;
+
+      const branchPanel = document.getElementById('pc-branch-funnel-panel');
+      if (branchPanel) {
+        if (selectedBranchObj) {
+          branchPanel.innerHTML = this.buildBranchFunnelHtml(selectedBranchObj, branchDocs, this.currentQuiz, { isMobile: false });
+        } else {
+          branchPanel.innerHTML = '';
+        }
+      }
+
+      // Para a curva de retenção de vídeo, considera apenas sessões que deram play real (played !== false)
+      const videoDocs = branchDocs.filter(d => d.played !== false);
+      panel.innerHTML = this.buildVslRetentionHtml(videoDocs, { isMobile: false, refreshFn: 'App.loadVslRetentionPanel(true)' });
     } catch (err) {
       console.warn('[QuizForge VSL Retention] Erro ao buscar retenção:', err);
       panel.innerHTML = `

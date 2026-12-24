@@ -3344,6 +3344,11 @@ const QuizTemplateEngine = {
       stepCleanups: [],
       turboPlayers: [],
       pitchPassedSteps: {},
+      stepHistory: [],
+      visitedStepsSet: {},
+      activeBranch: null,
+      checkoutClicked: false,
+      vslSessionStats: { played: false, maxSec: 0, duration: 0, pitchSec: 0, pitchReached: false, videoId: '', videoStepIndex: -1 },
       utmParams: {},
       sessionId: null,
 
@@ -3450,7 +3455,8 @@ const QuizTemplateEngine = {
           // A marquinha só avança entre etapas VÁLIDAS do quiz atual (ignora índices antigos fora de faixa se o quiz mudou de tamanho)
           const stepsArr = (this.config && Array.isArray(this.config.steps)) ? this.config.steps : [];
           const existingValid = existing && typeof existing.stepIndex === 'number' && existing.stepIndex >= 0 && existing.stepIndex < stepsArr.length && stepsArr[existing.stepIndex] && stepsArr[existing.stepIndex].returnMemoryEnabled === true;
-          const bestStepIndex = (existingValid && existing.stepIndex > index)
+          const sameBranch = !this.activeBranch || !existing || !existing.activeBranch || (existing.activeBranch.branchKey === this.activeBranch.branchKey);
+          const bestStepIndex = (existingValid && sameBranch && existing.stepIndex > index)
             ? existing.stepIndex
             : index;
           const bestStepObj = stepsArr[bestStepIndex] || step;
@@ -3474,6 +3480,8 @@ const QuizTemplateEngine = {
             customAnswers: hasCurrentCustom ? this.customAnswers : ((existing && existing.customAnswers) || {}),
             totalScore: (typeof this.totalScore === 'number' && this.totalScore > 0) ? this.totalScore : ((existing && existing.totalScore) || 0),
             leadData: hasCurrentLead ? this.leadData : ((existing && existing.leadData) || {}),
+            activeBranch: this.activeBranch || (existing && existing.activeBranch) || null,
+            stepHistory: (Array.isArray(this.stepHistory) && this.stepHistory.length > 0) ? this.stepHistory : ((existing && existing.stepHistory) || []),
             updatedAt: new Date().toISOString()
           };
 
@@ -3528,6 +3536,8 @@ const QuizTemplateEngine = {
                 if (saved.customAnswers && typeof saved.customAnswers === 'object') this.customAnswers = saved.customAnswers;
                 if (typeof saved.totalScore === 'number') this.totalScore = saved.totalScore;
                 if (saved.leadData && typeof saved.leadData === 'object') this.leadData = saved.leadData;
+                if (saved.activeBranch && typeof saved.activeBranch === 'object') this.activeBranch = saved.activeBranch;
+                if (Array.isArray(saved.stepHistory)) this.stepHistory = saved.stepHistory.slice();
                 if (saved.pitchPassedSteps && typeof saved.pitchPassedSteps === 'object') {
                   this.pitchPassedSteps = Object.assign({}, saved.pitchPassedSteps);
                   const hadAnyPitch = Object.keys(saved.pitchPassedSteps).some(k => saved.pitchPassedSteps[k] === true);
@@ -3896,6 +3906,8 @@ const QuizTemplateEngine = {
               try {
                 this.refreshMetaCookies();
                 link.setAttribute('href', this.appendUtmsToUrl(link.getAttribute('href') || href));
+                this.checkoutClicked = true;
+                this.syncSessionTelemetryToFirebase();
                 this.trackFunnelEvent('Checkout_Iniciado', {
                   checkoutUrl: link.getAttribute('href') || href,
                   stepIndex: this.currentStepIndex,
@@ -3918,7 +3930,8 @@ const QuizTemplateEngine = {
         const hideUntilClick = theme.hideUntilFirstClick !== false;
         const firstVisibleStep = hideUntilClick ? 1 : 0;
 
-        if (totalSteps <= 1 || index >= totalSteps - 1) return 100;
+        const curStepObj = (this.config && this.config.steps) ? this.config.steps[index] : null;
+        if (totalSteps <= 1 || index >= totalSteps - 1 || (curStepObj && curStepObj.isFinalStep === true)) return 100;
         if (index <= firstVisibleStep) {
           return startPercent;
         }
@@ -3951,6 +3964,11 @@ const QuizTemplateEngine = {
           this.clearAllTimers();
           this.currentStepIndex = index;
           const step = this.config.steps[index];
+
+          // Registra etapa visitada nesta trilha/sessão
+          if (!this.visitedStepsSet) this.visitedStepsSet = {};
+          this.visitedStepsSet[String(index)] = true;
+          this.syncSessionTelemetryToFirebase();
 
           // Grava Memória de Retorno IMEDIATAMENTE ao entrar na etapa marcada (antes de qualquer script/iframe)
           this.saveReturnMemoryForStep(index);
@@ -4258,36 +4276,16 @@ const QuizTemplateEngine = {
               lastSentSec = Math.max(lastSentSec, secNow);
               if (pitchShown) pitchReported = true;
 
-              const now = new Date();
-              const dateStr = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
-              const safeQ = String(quizId).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || 'quiz';
-              const safeS = String(this.sessionId || 'ses').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || 'ses';
-              const docId = safeQ + '_' + safeS + '_s' + stepIdx + '_b' + bIdx;
-              const fbUrl = 'https://firestore.googleapis.com/v1/projects/quizforge-b4253/databases/(default)/documents/vsl_retention/' + encodeURIComponent(docId) + '?key=AIzaSyBWmHeY4k7siSHZ2pvdq2RY1eyNLYtMmBs';
-
-              const body = JSON.stringify({
-                fields: {
-                  quizId: { stringValue: String(quizId) },
-                  sessionId: { stringValue: String(this.sessionId || '') },
-                  stepIndex: { integerValue: String(stepIdx) },
-                  blockIndex: { integerValue: String(bIdx) },
-                  videoId: { stringValue: String(videoId || 'mp4') },
-                  date: { stringValue: dateStr },
-                  timestamp: { integerValue: String(Date.now()) },
-                  maxSec: { integerValue: String(lastSentSec) },
-                  duration: { integerValue: String(Math.max(0, Math.round(lastDur || 0))) },
-                  pitchSec: { integerValue: String(pitchEnabled ? pitchSeconds : 0) },
-                  pitchReached: { booleanValue: !!pitchShown },
-                  played: { booleanValue: true }
-                }
-              });
-
-              fetch(fbUrl, {
-                method: 'PATCH',
-                headers: { 'Content-Type': 'application/json' },
-                keepalive: true,
-                body: body
-              }).catch(() => {});
+              this.vslSessionStats = {
+                played: true,
+                maxSec: lastSentSec,
+                duration: Math.max(0, Math.round(lastDur || 0)),
+                pitchSec: pitchEnabled ? pitchSeconds : 0,
+                pitchReached: !!pitchShown,
+                videoId: String(videoId || 'mp4'),
+                videoStepIndex: stepIdx
+              };
+              this.syncSessionTelemetryToFirebase(true);
             } catch(rErr) {}
           };
 
@@ -5589,8 +5587,11 @@ const QuizTemplateEngine = {
         if (container) container.innerHTML = this.renderStepHtml(step);
         this.applyUtmsToLinks();
 
-        if (selectedOpt.targetStepIndex !== undefined && selectedOpt.targetStepIndex !== '') {
-          const targetIndex = parseInt(selectedOpt.targetStepIndex, 10);
+        const targetIndex = this.resolveOptionTargetIndex(selectedOpt);
+        if (targetIndex >= 0) {
+          this.setActiveBranch(this.currentStepIndex, step, optIdx, selectedOpt, targetIndex);
+          if (!Array.isArray(this.stepHistory)) this.stepHistory = [];
+          this.stepHistory.push(this.currentStepIndex);
           setTimeout(() => this.renderStep(targetIndex), 250);
           return;
         }
@@ -5636,8 +5637,11 @@ const QuizTemplateEngine = {
         if (container) container.innerHTML = this.renderStepHtml(step);
         this.applyUtmsToLinks();
 
-        if (selectedOpt.targetStepIndex !== undefined && selectedOpt.targetStepIndex !== '') {
-          const targetIndex = parseInt(selectedOpt.targetStepIndex, 10);
+        const targetIndex = this.resolveOptionTargetIndex(selectedOpt);
+        if (targetIndex >= 0) {
+          this.setActiveBranch(this.currentStepIndex, step, optIdx, selectedOpt, targetIndex);
+          if (!Array.isArray(this.stepHistory)) this.stepHistory = [];
+          this.stepHistory.push(this.currentStepIndex);
           setTimeout(() => this.renderStep(targetIndex), 250);
           return;
         }
@@ -5681,13 +5685,113 @@ const QuizTemplateEngine = {
         this.nextStep();
       },
 
+      resolveOptionTargetIndex(opt) {
+        const steps = (this.config && Array.isArray(this.config.steps)) ? this.config.steps : [];
+        if (!opt) return -1;
+        if (opt.targetStepId) {
+          const idxById = steps.findIndex(s => s && s.id === opt.targetStepId);
+          if (idxById >= 0) return idxById;
+        }
+        if (opt.targetStepIndex !== undefined && opt.targetStepIndex !== '' && opt.targetStepIndex !== null) {
+          const parsed = parseInt(opt.targetStepIndex, 10);
+          if (!isNaN(parsed) && parsed >= 0 && parsed < steps.length) return parsed;
+        }
+        return -1;
+      },
+
+      hasAnyBranchingRules() {
+        const steps = (this.config && Array.isArray(this.config.steps)) ? this.config.steps : [];
+        return steps.some(s => (s.blocks || []).some(b => b && b.type === 'question' && (b.options || []).some(o => this.resolveOptionTargetIndex(o) >= 0)));
+      },
+
+      setActiveBranch(stepIdx, step, optIdx, opt, targetIdx) {
+        const targetStep = (this.config && this.config.steps) ? this.config.steps[targetIdx] : null;
+        const stepTitle = (step && step.title) ? step.title : ('Etapa ' + (stepIdx + 1));
+        const optText = (opt && opt.text) ? opt.text : ('Opção ' + (optIdx + 1));
+        this.activeBranch = {
+          branchKey: String((step && step.id) || ('s_' + stepIdx)) + '::' + String(optIdx),
+          stepIndex: stepIdx,
+          stepId: (step && step.id) ? String(step.id) : '',
+          stepTitle: stepTitle,
+          optionIndex: optIdx,
+          optionText: optText,
+          targetStepIndex: targetIdx,
+          targetStepId: (targetStep && targetStep.id) ? String(targetStep.id) : ''
+        };
+        this.syncSessionTelemetryToFirebase();
+      },
+
+      syncSessionTelemetryToFirebase(forceVsl) {
+        try {
+          if (window.IS_BOT || window.QUIZFORGE_PREVIEW) return;
+          const hasBranch = this.hasAnyBranchingRules();
+          const vsl = this.vslSessionStats || {};
+          // Só grava no Firestore se for um evento de VSL ou se o quiz tiver ramificações configuradas
+          if (!forceVsl && !vsl.played && !hasBranch) return;
+
+          const quizId = (this.config && this.config.id) ? String(this.config.id) : 'default';
+          const now = new Date();
+          const dateStr = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+          const safeQ = String(quizId).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || 'quiz';
+          const safeS = String(this.sessionId || 'ses').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || 'ses';
+          const docId = safeQ + '_' + safeS;
+          const fbUrl = 'https://firestore.googleapis.com/v1/projects/quizforge-b4253/databases/(default)/documents/vsl_retention/' + encodeURIComponent(docId) + '?key=AIzaSyBWmHeY4k7siSHZ2pvdq2RY1eyNLYtMmBs';
+
+          const visitedArr = Object.keys(this.visitedStepsSet || {})
+            .map(k => parseInt(k, 10))
+            .filter(n => !isNaN(n))
+            .sort((a, b) => a - b);
+
+          const branch = this.activeBranch || null;
+          const branchKey = branch ? String(branch.branchKey || '') : '';
+          const branchLabel = branch ? (String(branch.stepTitle || '') + ' → ' + String(branch.optionText || '')) : '';
+
+          const body = JSON.stringify({
+            fields: {
+              quizId: { stringValue: String(quizId) },
+              sessionId: { stringValue: String(this.sessionId || '') },
+              date: { stringValue: dateStr },
+              timestamp: { integerValue: String(Date.now()) },
+              branchKey: { stringValue: branchKey },
+              branchLabel: { stringValue: branchLabel },
+              visitedSteps: { stringValue: visitedArr.join(',') },
+              stepIndex: { integerValue: String(vsl.videoStepIndex >= 0 ? vsl.videoStepIndex : this.currentStepIndex) },
+              checkoutClicked: { booleanValue: !!this.checkoutClicked },
+              videoId: { stringValue: String(vsl.videoId || '') },
+              maxSec: { integerValue: String(Math.max(0, Math.floor(vsl.maxSec || 0))) },
+              duration: { integerValue: String(Math.max(0, Math.round(vsl.duration || 0))) },
+              pitchSec: { integerValue: String(Math.max(0, Math.round(vsl.pitchSec || 0))) },
+              pitchReached: { booleanValue: !!vsl.pitchReached },
+              played: { booleanValue: !!vsl.played }
+            }
+          });
+
+          fetch(fbUrl, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            keepalive: true,
+            body: body
+          }).catch(() => {});
+        } catch(e) {}
+      },
+
       nextStep() {
+        const curStep = (this.config && this.config.steps) ? this.config.steps[this.currentStepIndex] : null;
+        // Se a etapa atual é uma etapa final de trilha, nunca vaza para etapas finais de outras trilhas
+        if (curStep && curStep.isFinalStep === true) return;
         if (this.currentStepIndex + 1 < this.config.steps.length) {
+          if (!Array.isArray(this.stepHistory)) this.stepHistory = [];
+          this.stepHistory.push(this.currentStepIndex);
           this.renderStep(this.currentStepIndex + 1);
         }
       },
 
       prevStep() {
+        if (Array.isArray(this.stepHistory) && this.stepHistory.length > 0) {
+          const prevIdx = this.stepHistory.pop();
+          this.renderStep(prevIdx);
+          return;
+        }
         if (this.currentStepIndex > 0) {
           this.renderStep(this.currentStepIndex - 1);
         }
@@ -5708,6 +5812,8 @@ const QuizTemplateEngine = {
           event: eventName,
           quizId: this.config.id || 'meu-quiz',
           quizTitle: this.config.title || 'Quiz de Vendas',
+          branchKey: this.activeBranch ? this.activeBranch.branchKey : '',
+          branchLabel: this.activeBranch ? (this.activeBranch.stepTitle + ' → ' + this.activeBranch.optionText) : '',
           timestamp: new Date().toISOString(),
           currency: quizCurrency,
           country: isMxCountry ? 'MX' : 'BR',
@@ -5952,6 +6058,8 @@ const QuizTemplateEngine = {
             if (fullMem.customAnswers && typeof fullMem.customAnswers === 'object') QuizApp.customAnswers = fullMem.customAnswers;
             if (typeof fullMem.totalScore === 'number') QuizApp.totalScore = fullMem.totalScore;
             if (fullMem.leadData && typeof fullMem.leadData === 'object') QuizApp.leadData = fullMem.leadData;
+            if (fullMem.activeBranch && typeof fullMem.activeBranch === 'object') QuizApp.activeBranch = fullMem.activeBranch;
+            if (Array.isArray(fullMem.stepHistory)) QuizApp.stepHistory = fullMem.stepHistory.slice();
           }
 
           var mapaPitchBoot = lerMapaPitch();

@@ -347,6 +347,10 @@
         </div>
       </div>
 
+      <!-- Filtro e Funil por Trilha (Ramificação) -->
+      <div id="pwa-branch-filter-container"></div>
+      <div id="pwa-branch-funnel-container"></div>
+
       <!-- Retenção do Vídeo (VSL • Firebase) -->
       <div id="pwa-vsl-retention-container"></div>
     </div>
@@ -647,7 +651,7 @@
     // Registro do Service Worker PWA
     let deferredPrompt = null;
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js?v=5').catch(err => console.log('SW fail:', err));
+      navigator.serviceWorker.register('./sw.js?v=6').catch(err => console.log('SW fail:', err));
     }
 
     window.addEventListener('beforeinstallprompt', (e) => {
@@ -2109,6 +2113,151 @@
         }).join('');
       },
 
+      setPwaBranchFilter(branchKey) {
+        this.pwaBranchFilter = branchKey || 'all';
+        this.loadPwaVslRetention(false);
+      },
+
+  getQuizBranches(quiz) {
+    if (!quiz || !Array.isArray(quiz.steps)) return [];
+    const steps = quiz.steps;
+    const branches = [];
+    const targetedSet = new Set();
+
+    steps.forEach((st, sIdx) => {
+      (st.blocks || []).forEach(b => {
+        if (b && b.type === 'question' && Array.isArray(b.options)) {
+          b.options.forEach((opt, optIdx) => {
+            let targetIdx = -1;
+            if (opt.targetStepId) {
+              targetIdx = steps.findIndex(s => s && s.id === opt.targetStepId);
+            }
+            if (targetIdx < 0 && opt.targetStepIndex !== undefined && opt.targetStepIndex !== '' && opt.targetStepIndex !== null) {
+              const parsed = parseInt(opt.targetStepIndex, 10);
+              if (!isNaN(parsed) && parsed >= 0 && parsed < steps.length) targetIdx = parsed;
+            }
+            if (targetIdx >= 0) {
+              targetedSet.add(targetIdx);
+              const qTitle = (st.title || ('Etapa ' + (sIdx + 1))).trim();
+              const optLabel = (opt.text || ('Opção ' + (optIdx + 1))).trim();
+              const targetTitle = (steps[targetIdx] && steps[targetIdx].title) ? steps[targetIdx].title : ('Etapa ' + (targetIdx + 1));
+              branches.push({
+                branchKey: String(st.id || ('s_' + sIdx)) + '::' + String(optIdx),
+                label: qTitle + ' → ' + optLabel,
+                fromStepIndex: sIdx,
+                optionIndex: optIdx,
+                targetStepIndex: targetIdx,
+                targetTitle: targetTitle
+              });
+            }
+          });
+        }
+      });
+    });
+
+    // Calcula quais etapas pertencem a cada trilha (etapas compartilhadas antes da ramificação + etapas daquela trilha)
+    branches.forEach(br => {
+      const trail = [];
+      for (let i = 0; i <= br.fromStepIndex; i++) {
+        trail.push(i);
+      }
+      let cur = br.targetStepIndex;
+      const seen = new Set(trail);
+      while (cur >= 0 && cur < steps.length && !seen.has(cur)) {
+        trail.push(cur);
+        seen.add(cur);
+        if (steps[cur] && steps[cur].isFinalStep === true) break;
+        const nextIdx = cur + 1;
+        // Se a próxima etapa for destino exclusivo de outra trilha, para aqui
+        if (targetedSet.has(nextIdx) && nextIdx !== br.targetStepIndex) break;
+        cur = nextIdx;
+      }
+      br.trailStepIndices = trail;
+    });
+
+    return branches;
+  },
+
+  buildBranchFunnelHtml(branch, branchDocs, quiz, opts = {}) {
+    const isMobile = !!opts.isMobile;
+    const steps = (quiz && Array.isArray(quiz.steps)) ? quiz.steps : [];
+    const totalEntries = branchDocs.length;
+    const checkouts = branchDocs.filter(d => d.checkoutClicked === true).length;
+    const plays = branchDocs.filter(d => d.played === true).length;
+    const checkoutRate = totalEntries > 0 ? ((checkouts / totalEntries) * 100).toFixed(1) : '0.0';
+    const playRate = totalEntries > 0 ? ((plays / totalEntries) * 100).toFixed(1) : '0.0';
+
+    const countVisited = (sIdx) => branchDocs.filter(d => {
+      const raw = String(d.visitedSteps || '');
+      if (!raw) return Number(d.stepIndex) === sIdx;
+      return raw.split(',').includes(String(sIdx));
+    }).length;
+
+    const trail = branch.trailStepIndices || [branch.fromStepIndex, branch.targetStepIndex];
+
+    const rowsHtml = trail.map((sIdx, pos) => {
+      const st = steps[sIdx] || { title: 'Etapa ' + (sIdx + 1) };
+      const views = countVisited(sIdx);
+      const pct = totalEntries > 0 ? ((views / totalEntries) * 100).toFixed(1) : '0.0';
+      const isShared = sIdx <= branch.fromStepIndex;
+      const isFinal = st.isFinalStep === true || pos === trail.length - 1;
+      const prevViews = pos > 0 ? countVisited(trail[pos - 1]) : views;
+      const diff = pos > 0 ? Math.max(0, prevViews - views) : 0;
+      const dropPct = pos > 0 && prevViews > 0 ? ((diff / prevViews) * 100).toFixed(1) : '0.0';
+
+      return `
+        <div class="bg-slate-950/70 border ${isFinal ? 'border-amber-500/40' : 'border-slate-800'} rounded-xl p-3 space-y-1.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="w-5 h-5 rounded-md ${isFinal ? 'bg-amber-500/20 text-amber-300' : 'bg-indigo-500/20 text-indigo-300'} font-extrabold text-[10px] flex items-center justify-center shrink-0">${sIdx + 1}</span>
+              <span class="text-xs font-bold text-white truncate">${(st.title || ('Etapa ' + (sIdx + 1))).replace(/</g, '&lt;')}</span>
+              ${isShared ? '<span class="text-[9px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-semibold">Compartilhada</span>' : ''}
+              ${isFinal ? '<span class="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold">🏁 Final da trilha</span>' : ''}
+            </div>
+            <div class="flex items-center gap-2 text-[11px] font-mono">
+              ${pos > 0 && diff > 0 ? `<span class="text-rose-400 text-[10px]">-${diff} (-${dropPct}%)</span>` : ''}
+              <span class="text-white font-bold">${views}</span>
+              <span class="text-emerald-400 font-black">${pct}%</span>
+            </div>
+          </div>
+          <div class="w-full h-2 bg-slate-900 rounded-full overflow-hidden border border-slate-800">
+            <div class="h-full rounded-full bg-gradient-to-r ${isFinal ? 'from-amber-500 to-emerald-400' : 'from-indigo-500 to-cyan-400'}" style="width: ${Math.max(views > 0 ? 2 : 0, parseFloat(pct))}%;"></div>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    return `
+      <div class="bg-slate-900/90 border border-indigo-500/35 rounded-2xl p-4 space-y-3 shadow-lg">
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-800">
+          <div>
+            <div class="text-xs font-black text-white flex items-center gap-1.5">
+              <span>🔀</span> Funil da Trilha: <span class="text-emerald-300">${branch.label.replace(/</g, '&lt;')}</span>
+            </div>
+            <p class="text-[10px] text-slate-400 mt-0.5">Contagem isolada somente das pessoas que percorreram esta trilha (incluindo etapas compartilhadas)</p>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-3 gap-2 text-center">
+          <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2">
+            <div class="text-[10px] text-slate-400 font-bold uppercase">Entradas</div>
+            <div class="text-sm font-black text-white mt-0.5">${totalEntries}</div>
+          </div>
+          <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2">
+            <div class="text-[10px] text-violet-400 font-bold uppercase">Plays Vídeo</div>
+            <div class="text-sm font-black text-violet-300 mt-0.5">${plays} <span class="text-[10px] text-slate-400">(${playRate}%)</span></div>
+          </div>
+          <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2">
+            <div class="text-[10px] text-sky-400 font-bold uppercase">Checkout</div>
+            <div class="text-sm font-black text-sky-300 mt-0.5">${checkouts} <span class="text-[10px] text-slate-400">(${checkoutRate}%)</span></div>
+          </div>
+        </div>
+
+        <div class="space-y-2">${rowsHtml}</div>
+      </div>
+    `;
+  },
+
       async loadPwaVslRetention(forceRefresh = false) {
         const container = document.getElementById('pwa-vsl-retention-container');
         if (!container) return;
@@ -2140,14 +2289,53 @@
             this._vslRetentionCache[quizId] = { fetchedAt: Date.now(), docs: allDocs };
           }
 
-          const filtered = allDocs.filter(d => {
+          const dateFiltered = allDocs.filter(d => {
             if (!startDate || !endDate) return true;
             const dStr = String(d.date || '');
             if (!dStr) return true;
             return dStr >= startDate && dStr <= endDate;
           });
 
-          container.innerHTML = this.buildVslRetentionHtml(filtered, { isMobile: true, refreshFn: 'app.loadPwaVslRetention(true)' });
+          const activeQuiz = (this.quizzes || []).find(q => q.id === this.selectedQuizId) || null;
+          const branches = this.getQuizBranches(activeQuiz);
+          if (!this.pwaBranchFilter) this.pwaBranchFilter = 'all';
+          if (this.pwaBranchFilter !== 'all' && !branches.some(b => b.branchKey === this.pwaBranchFilter)) {
+            this.pwaBranchFilter = 'all';
+          }
+
+          const filterBox = document.getElementById('pwa-branch-filter-container');
+          const funnelBox = document.getElementById('pwa-branch-funnel-container');
+          if (filterBox) {
+            if (branches.length > 0) {
+              filterBox.innerHTML = `
+                <div class="bg-slate-900/90 border border-emerald-500/35 rounded-2xl p-3 space-y-2">
+                  <label class="text-[11px] font-extrabold text-emerald-300 flex items-center gap-1.5">
+                    <span>🔀</span> Filtrar por Trilha:
+                  </label>
+                  <select onchange="app.setPwaBranchFilter(this.value)" class="w-full bg-slate-950 border border-slate-700 px-2.5 py-2 rounded-xl text-xs font-bold text-white">
+                    <option value="all" ${this.pwaBranchFilter === 'all' ? 'selected' : ''}>🌐 Todas as trilhas (Somado)</option>
+                    ${branches.map(b => `<option value="${b.branchKey.replace(/"/g, '&quot;')}" ${this.pwaBranchFilter === b.branchKey ? 'selected' : ''}>🔀 ${b.label.replace(/</g, '&lt;')}</option>`).join('')}
+                  </select>
+                </div>
+              `;
+            } else {
+              filterBox.innerHTML = '';
+            }
+          }
+
+          const selectedBranchObj = this.pwaBranchFilter !== 'all' ? branches.find(b => b.branchKey === this.pwaBranchFilter) : null;
+          const branchDocs = selectedBranchObj
+            ? dateFiltered.filter(d => String(d.branchKey || '') === selectedBranchObj.branchKey)
+            : dateFiltered;
+
+          if (funnelBox) {
+            funnelBox.innerHTML = selectedBranchObj
+              ? this.buildBranchFunnelHtml(selectedBranchObj, branchDocs, activeQuiz, { isMobile: true })
+              : '';
+          }
+
+          const videoDocs = branchDocs.filter(d => d.played !== false);
+          container.innerHTML = this.buildVslRetentionHtml(videoDocs, { isMobile: true, refreshFn: 'app.loadPwaVslRetention(true)' });
         } catch (err) {
           console.warn('[PWA VSL Retention] Erro:', err);
           container.innerHTML = '';
