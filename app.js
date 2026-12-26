@@ -3166,6 +3166,12 @@ const App = {
     if (document.getElementById('theme-shadow')) document.getElementById('theme-shadow').value = theme.shadow || 'medium';
     if (document.getElementById('theme-max-width')) document.getElementById('theme-max-width').value = theme.maxWidth || '560px';
 
+    if (document.getElementById('theme-floating-btn-enabled')) document.getElementById('theme-floating-btn-enabled').checked = theme.floatingBtnEnabled === true;
+    if (document.getElementById('theme-floating-btn-text')) document.getElementById('theme-floating-btn-text').value = theme.floatingBtnText || '';
+    if (document.getElementById('theme-floating-btn-url')) document.getElementById('theme-floating-btn-url').value = theme.floatingBtnUrl || '';
+    if (document.getElementById('theme-floating-btn-color')) document.getElementById('theme-floating-btn-color').value = theme.floatingBtnColor || '#25D366';
+    if (document.getElementById('theme-floating-btn-pos')) document.getElementById('theme-floating-btn-pos').value = theme.floatingBtnPosition || 'bottom-right';
+
     // Demanda 2: Barra de Progresso e Psicologia
     if (document.getElementById('theme-show-progress')) {
       document.getElementById('theme-show-progress').value = theme.showProgressBar !== false ? 'true' : 'false';

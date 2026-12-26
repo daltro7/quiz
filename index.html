@@ -509,6 +509,38 @@
                 </select>
               </div>
             </div>
+
+            <!-- Botão Flutuante Exclusivo da Etapa Final -->
+            <div class="bg-slate-800/80 p-4 rounded-xl border border-emerald-500/30 space-y-3 mt-4">
+              <div class="flex items-center justify-between gap-2">
+                <label class="flex items-center gap-2 cursor-pointer select-none">
+                  <input type="checkbox" id="theme-floating-btn-enabled" onchange="App.updateThemeProp('floatingBtnEnabled', this.checked)" class="rounded bg-slate-900 border-slate-600 text-emerald-500 focus:ring-0 cursor-pointer">
+                  <span class="text-xs font-bold text-emerald-300">💬 Botão Flutuante (somente na Etapa Final)</span>
+                </label>
+                <span class="text-[10px] text-slate-400">Oculto nas perguntas; aparece em qualquer etapa final</span>
+              </div>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-400 mb-1">Texto do Botão</label>
+                  <input type="text" id="theme-floating-btn-text" oninput="App.updateThemeProp('floatingBtnText', this.value)" placeholder="Ex: Dúvidas? Fale no WhatsApp" class="w-full bg-slate-900 border border-slate-700 px-3 py-2 rounded-lg text-xs text-white">
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-400 mb-1">Link de Destino (URL)</label>
+                  <input type="url" id="theme-floating-btn-url" oninput="App.updateThemeProp('floatingBtnUrl', this.value)" placeholder="https://wa.me/55..." class="w-full bg-slate-900 border border-slate-700 px-3 py-2 rounded-lg text-xs text-white">
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-400 mb-1">Cor do Botão</label>
+                  <input type="color" id="theme-floating-btn-color" onchange="App.updateThemeProp('floatingBtnColor', this.value)" value="#25D366" class="w-full h-9 bg-slate-900 border border-slate-700 rounded-lg cursor-pointer p-1">
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-400 mb-1">Posição na Tela</label>
+                  <select id="theme-floating-btn-pos" onchange="App.updateThemeProp('floatingBtnPosition', this.value)" class="w-full bg-slate-900 border border-slate-700 px-3 py-2 rounded-lg text-xs text-white">
+                    <option value="bottom-right">Canto Inferior Direito (Padrão)</option>
+                    <option value="bottom-left">Canto Inferior Esquerdo</option>
+                  </select>
+                </div>
+              </div>
+            </div>
           </div>
 
           <!-- ABA 3: RASTREAMENTO, UTMS & INJEÇÃO DE SCRIPTS -->
@@ -3010,7 +3042,7 @@ function doPost(e) {
   </div>
 
   <!-- Scripts do Construtor (Com cache-buster para atualização imediata na hospedagem) -->
-  <script src="template-engine.js?v=5.1.1"></script>
-  <script src="app.js?v=5.1.1"></script>
+  <script src="template-engine.js?v=5.2.0"></script>
+  <script src="app.js?v=5.2.0"></script>
 </body>
 </html>

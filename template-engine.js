@@ -3327,6 +3327,11 @@ const QuizTemplateEngine = {
     </div>
   </div>
 
+  ${(theme.floatingBtnEnabled === true && theme.floatingBtnUrl && String(theme.floatingBtnUrl).trim() !== '') ? `
+  <a id="qf-floating-final-btn" href="${this.escapeHtml(String(theme.floatingBtnUrl).trim())}" target="_blank" rel="noopener noreferrer" style="display:none;position:fixed;bottom:18px;${theme.floatingBtnPosition === 'bottom-left' ? 'left:16px;' : 'right:16px;'}z-index:9990;align-items:center;gap:8px;padding:12px 18px;border-radius:999px;background:${this.escapeHtml(theme.floatingBtnColor || '#25D366')};color:#ffffff;font-weight:800;font-size:13px;text-decoration:none;box-shadow:0 10px 28px rgba(0,0,0,0.35);line-height:1.2;">
+    <span>${this.escapeHtml((theme.floatingBtnText || 'Precisa de ajuda?').trim())}</span>
+  </a>` : ''}
+
   <script>
     window.QUIZ_INITIAL_STEP = ${initialStep || 0};
     const QUIZ_CONFIG = ${quizDataJson};
@@ -3508,6 +3513,7 @@ const QuizTemplateEngine = {
           this.sessionId = this.getOrCreateSessionId();
           this.utmParams = this.captureUtms();
           try { this.preloadVideos(this.config.steps); } catch(e) { console.warn('Preload warning:', e); }
+          try { this.warmCheckoutConnections(this.config.steps); } catch(e) {}
           let startStep = (typeof window.QUIZ_INITIAL_STEP === 'number' && window.QUIZ_INITIAL_STEP < this.config.steps.length) ? window.QUIZ_INITIAL_STEP : 0;
 
           // Memória de Retorno: lê antes de mostrar a capa se houver alguma etapa marcada
@@ -3551,6 +3557,26 @@ const QuizTemplateEngine = {
           }
 
           this.renderStep(startStep);
+
+          // Pré-carregamento inteligente de 1 único vídeo em segundo plano:
+          // - Quiz com ramificação: se já houver trilha restaurada pela memória em etapa intermediária, pré-carrega o vídeo dela.
+          // - Quiz linear (sem ramificação): pré-carrega o vídeo da única etapa final desde o início.
+          try {
+            const startStepObj = (this.config && this.config.steps) ? this.config.steps[startStep] : null;
+            const startHasVideo = !!(startStepObj && (startStepObj.blocks || []).some(b => b && b.type === 'video' && (b.youtubeUrl || b.videoUrl)));
+            if (!startHasVideo) {
+              if (this.hasAnyBranchingRules()) {
+                if (this.activeBranch) {
+                  const tIdx = this.resolveOptionTargetIndex(this.activeBranch);
+                  if (tIdx >= 0) this.preloadSingleVideoForStep(tIdx);
+                }
+              } else {
+                const stepsArr = (this.config && Array.isArray(this.config.steps)) ? this.config.steps : [];
+                const vidStepIdx = stepsArr.findIndex((s, idx) => idx !== startStep && (s.blocks || []).some(b => b && b.type === 'video' && b.youtubeUrl && b.preload !== false));
+                if (vidStepIdx >= 0) this.preloadSingleVideoForStep(vidStepIdx);
+              }
+            }
+          } catch(pErr) {}
         } catch(err) {
           console.error('QuizApp init error:', err);
           const c = document.getElementById('step-content');
@@ -4049,6 +4075,20 @@ const QuizTemplateEngine = {
 
           // Preserva e repassa UTMs para links gerados
           this.applyUtmsToLinks();
+
+          // Limpa iframe oculto de pré-carregamento ao entrar em etapa com vídeo real (evita competir por decodificador mobile)
+          const stepHasVideo = (step.blocks || []).some(b => b && b.type === 'video' && (b.youtubeUrl || b.videoUrl));
+          if (stepHasVideo) {
+            this.clearPreloadedVideo();
+          }
+
+          // Aquece conexão do checkout (preconnect + dns-prefetch) ao entrar na etapa final
+          if (this.isFinalStepForUi(step, index)) {
+            this.warmCheckoutConnections([step]);
+          }
+
+          // Atualiza visibilidade do botão flutuante exclusivo da etapa final (mostra só em etapas finais, esconde ao voltar)
+          this.updateFloatingFinalBtn(index);
 
           // Inicializa Universal Delays e Fake Loaders
           this.initStepTimers(step);
@@ -5625,6 +5665,163 @@ const QuizTemplateEngine = {
         }
       },
 
+      clearPreloadedVideo() {
+        try {
+          if (this._preloadTimer) {
+            clearTimeout(this._preloadTimer);
+            this._preloadTimer = null;
+          }
+          const existing = document.getElementById('qf-single-video-preload');
+          if (existing && existing.parentNode) {
+            existing.parentNode.removeChild(existing);
+          }
+          this._activePreloadVideoId = null;
+        } catch(e) {}
+      },
+
+      preloadSingleVideoForStep(targetStepIdx) {
+        try {
+          if (window.IS_BOT || window.QUIZFORGE_PREVIEW) return;
+          const steps = (this.config && Array.isArray(this.config.steps)) ? this.config.steps : [];
+          const targetStep = steps[targetStepIdx];
+          if (!targetStep) return;
+
+          const vidBlock = (targetStep.blocks || []).find(b => b && b.type === 'video' && b.youtubeUrl && b.preload !== false);
+          if (!vidBlock) return;
+
+          const vid = this.extractYouTubeId(vidBlock.youtubeUrl);
+          if (!vid) return;
+
+          // Se já está pré-carregando exatamente este vídeo, não recria o iframe
+          if (this._activePreloadVideoId === vid) return;
+
+          // Descarta o iframe anterior (se a pessoa mudou a resposta) e agenda o novo sem atrasar o clique
+          this.clearPreloadedVideo();
+          this._activePreloadVideoId = vid;
+
+          this._preloadTimer = setTimeout(() => {
+            try {
+              // Se o visitante já chegou na etapa de vídeo antes do timer disparar, não cria iframe oculto
+              const curSt = steps[this.currentStepIndex];
+              if (curSt && (curSt.blocks || []).some(b => b && b.type === 'video' && (b.youtubeUrl || b.videoUrl))) {
+                this._activePreloadVideoId = null;
+                return;
+              }
+              if (this._activePreloadVideoId !== vid) return;
+
+              const frame = document.createElement('iframe');
+              frame.id = 'qf-single-video-preload';
+              frame.src = 'https://www.youtube.com/embed/' + encodeURIComponent(vid) + '?autoplay=1&mute=1&controls=0&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&vq=small&enablejsapi=1';
+              frame.setAttribute('tabindex', '-1');
+              frame.setAttribute('aria-hidden', 'true');
+              frame.setAttribute('allow', 'autoplay; encrypted-media');
+              frame.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0.001;pointer-events:none;left:-9999px;top:-9999px;border:0;visibility:hidden;';
+              if (document.body) document.body.appendChild(frame);
+            } catch(e) {}
+          }, 60);
+        } catch(e) {}
+      },
+
+      extractCheckoutOrigins(stepsList) {
+        const origins = [];
+        const seen = new Set();
+        const curOrigin = (window.location && window.location.origin) ? window.location.origin : '';
+        const ignoredHosts = ['youtube.com', 'www.youtube.com', 'youtu.be', 'youtube-nocookie.com', 'www.youtube-nocookie.com', 'fonts.googleapis.com', 'fonts.gstatic.com', 'i.ytimg.com'];
+
+        const tryAddUrl = (rawUrl) => {
+          if (!rawUrl || typeof rawUrl !== 'string') return;
+          const trimmed = rawUrl.trim();
+          if (trimmed.indexOf('http://') !== 0 && trimmed.indexOf('https://') !== 0) return;
+          try {
+            const u = new URL(trimmed);
+            const host = (u.hostname || '').toLowerCase();
+            if (!host || u.origin === curOrigin) return;
+            if (ignoredHosts.indexOf(host) !== -1) return;
+            if (!seen.has(u.origin)) {
+              seen.add(u.origin);
+              origins.push(u.origin);
+            }
+          } catch(e) {}
+        };
+
+        (stepsList || []).forEach(st => {
+          if (!st || !Array.isArray(st.blocks)) return;
+          st.blocks.forEach(b => {
+            if (!b) return;
+            if (b.turboBtnUrl) tryAddUrl(b.turboBtnUrl);
+            if (b.url) tryAddUrl(b.url);
+            if (b.checkoutUrl) tryAddUrl(b.checkoutUrl);
+            if (Array.isArray(b.plans)) {
+              b.plans.forEach(p => { if (p && p.url) tryAddUrl(p.url); });
+            }
+            if (b.type === 'html' && b.customHtml && typeof b.customHtml === 'string') {
+              const rawHtml = b.customHtml;
+              let searchPos = 0;
+              while (searchPos < rawHtml.length) {
+                const hIdx = rawHtml.indexOf('http', searchPos);
+                if (hIdx === -1) break;
+                let endIdx = hIdx;
+                while (endIdx < rawHtml.length) {
+                  const ch = rawHtml.charAt(endIdx);
+                  if (ch === '"' || ch === "'" || ch === '<' || ch === '>' || ch === ')' || rawHtml.charCodeAt(endIdx) <= 32) break;
+                  endIdx++;
+                }
+                const candidate = rawHtml.slice(hIdx, endIdx);
+                if (candidate.indexOf('https://') === 0 || candidate.indexOf('http://') === 0) {
+                  tryAddUrl(candidate);
+                }
+                searchPos = endIdx + 1;
+              }
+            }
+          });
+        });
+
+        return origins.slice(0, 4);
+      },
+
+      warmCheckoutConnections(stepsList) {
+        try {
+          if (!document.head) return;
+          if (!this._warmedCheckoutOrigins) this._warmedCheckoutOrigins = new Set();
+          const origins = this.extractCheckoutOrigins(stepsList);
+          origins.forEach(origin => {
+            if (this._warmedCheckoutOrigins.has(origin)) return;
+            this._warmedCheckoutOrigins.add(origin);
+            try {
+              const dns = document.createElement('link');
+              dns.rel = 'dns-prefetch';
+              dns.href = origin;
+              document.head.appendChild(dns);
+
+              const pre = document.createElement('link');
+              pre.rel = 'preconnect';
+              pre.href = origin;
+              pre.crossOrigin = 'anonymous';
+              document.head.appendChild(pre);
+            } catch(e) {}
+          });
+        } catch(e) {}
+      },
+
+      isFinalStepForUi(step, index) {
+        const steps = (this.config && Array.isArray(this.config.steps)) ? this.config.steps : [];
+        if (step && step.isFinalStep === true) return true;
+        const anyExplicitFinal = steps.some(s => s && s.isFinalStep === true);
+        if (!anyExplicitFinal && steps.length > 0 && index === steps.length - 1) return true;
+        return false;
+      },
+
+      updateFloatingFinalBtn(index) {
+        try {
+          const btn = document.getElementById('qf-floating-final-btn');
+          if (!btn) return;
+          const steps = (this.config && Array.isArray(this.config.steps)) ? this.config.steps : [];
+          const step = steps[index] || null;
+          const show = this.isFinalStepForUi(step, index);
+          btn.style.display = show ? 'inline-flex' : 'none';
+        } catch(e) {}
+      },
+
       escapeHtml(str) {
         if (!str) return '';
         return String(str)
@@ -5830,6 +6027,8 @@ const QuizTemplateEngine = {
           targetStepIndex: targetIdx,
           targetStepId: (targetStep && targetStep.id) ? String(targetStep.id) : ''
         };
+        // Pré-carrega em segundo plano apenas o vídeo da trilha escolhida (descartando o anterior se a resposta mudar)
+        this.preloadSingleVideoForStep(targetIdx);
         this.syncSessionTelemetryToFirebase();
       },
 
